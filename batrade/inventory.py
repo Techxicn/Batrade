@@ -11,9 +11,45 @@ from typing import Any
 from batrade import store
 from batrade.config import Config
 from batrade.detect.observation import Finding
+from batrade.device_type import (DEVICE_TYPE_LABEL, DeviceClassification,
+                                 classify_device)
 from batrade.net.iputil import (ip_in_cidr, is_locally_administered,
                                 normalize_mac, now_ms, valid_ipv4)
 from batrade.net.oui import OuiDB
+
+
+def reclassify_device(conn: sqlite3.Connection, device_id: int, *,
+                      gateway_ip: str | None = None,
+                      force: bool = False) -> DeviceClassification | None:
+    """Recalcula el tipo del dispositivo con sus datos y puertos actuales (D-17).
+
+    Si el operador lo fijó manualmente (``tipo_origen = 'manual'``) y
+    ``force=False``, conserva esa elección sin pisarla.
+    """
+    device = store.get_device(conn, device_id)
+    if device is None:
+        return None
+    if not force and device["tipo_origen"] == "manual":
+        motivo = device["tipo_motivo"]
+        return DeviceClassification(
+            tipo=str(device["tipo_dispositivo"]),
+            confianza="manual",
+            motivos=(str(motivo),) if motivo else (),
+        )
+    gw = gateway_ip or store.get_meta(conn, "gateway_ip")
+    ports = store.list_ports(conn, device_id)
+    clasif = classify_device(
+        fabricante=device["fabricante"],
+        hostname=device["hostname"],
+        mac_aleatoria=bool(device["mac_aleatoria"]),
+        ports=ports,
+        is_gateway=bool(gw and device["ip_actual"] == gw),
+    )
+    store.set_device_type(
+        conn, device_id, clasif.tipo, origen="auto",
+        motivo=clasif.motivo_texto, force=force,
+    )
+    return clasif
 
 
 def _finding(tipo: str, severidad: str, clave: str, *, resumen: str, por_que: str,
@@ -52,12 +88,15 @@ class Inventory:
             fabricante=vendor, mac_aleatoria=random_mac,
         )
         device_id = int(state["device_id"])
+        clasif = reclassify_device(self.conn, device_id,
+                                   gateway_ip=self.cfg.network.gateway_ip)
         findings: list[Finding] = []
 
         if state["created"]:
             findings.append(self._new_device_finding(
                 device_id, mac_n, ip_n, vendor, random_mac,
-                same_identity=not state["identity_created"], ts=ts, source=source
+                same_identity=not state["identity_created"], ts=ts, source=source,
+                clasif=clasif,
             ))
         elif state["came_online"]:
             findings.append(self._reconnect_finding(
@@ -112,7 +151,8 @@ class Inventory:
 
     def _new_device_finding(self, device_id: int, mac: str, ip: str | None,
                             vendor: str | None, random_mac: bool, *,
-                            same_identity: bool, ts: int, source: str) -> Finding:
+                            same_identity: bool, ts: int, source: str,
+                            clasif: DeviceClassification | None = None) -> Finding:
         nombre = vendor or "fabricante desconocido"
         if same_identity:
             return _finding(
@@ -123,15 +163,29 @@ class Inventory:
                 ip=ip, mac=mac, notificar=False, vendor=vendor, identity_reused=True,
             )
         severity = "info" if self.learning else "warn"
+        tipo_disp = clasif.tipo if clasif is not None else "desconocido"
+        extra: dict[str, Any] = {
+            "vendor": vendor,
+            "random_mac": random_mac,
+            "source": source,
+            "device_id": device_id,
+            "tipo_dispositivo": tipo_disp,
+        }
+        if clasif is not None and clasif.motivo_texto:
+            extra["tipo_motivo"] = clasif.motivo_texto
+        if tipo_disp != "desconocido":
+            etiqueta = DEVICE_TYPE_LABEL.get(tipo_disp, tipo_disp)
+            resumen = f"Dispositivo nuevo en la red ({etiqueta}): {ip or 'IP desconocida'} ({nombre})"
+        else:
+            resumen = f"Dispositivo nuevo en la red: {ip or 'IP desconocida'} ({nombre})"
         return _finding(
             "device_new", severity, f"device:new:{mac}",
-            resumen=f"Dispositivo nuevo en la red: {ip or 'IP desconocida'} ({nombre})",
+            resumen=resumen,
             por_que=("Es la primera vez que se ve este equipo en la subred vigilada. "
                      "Podría ser un invitado, un IoT recién instalado o un intruso."),
             accion=("Confirmar qué equipo es desde el panel y clasificarlo como "
                     "Confiable o No autorizado."),
-            ip=ip, mac=mac, notificar=not self.learning, vendor=vendor,
-            random_mac=random_mac, source=source, device_id=device_id,
+            ip=ip, mac=mac, notificar=not self.learning, **extra,
         )
 
     def _reconnect_finding(self, device_id: int, mac: str, ip: str | None,

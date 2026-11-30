@@ -7,6 +7,8 @@
     <a class="back" href="{{ url_for('devices') }}">← Dispositivos</a>
     <h1>{{ device["alias"] or device["hostname"] or "Equipo sin nombre" }}</h1>
     <p class="muted mono">{{ device["mac"] }} · {{ device["ip_actual"] or "sin IP" }}
+      {% set t = device["tipo_dispositivo"] or "desconocido" %}
+      {% if t != "desconocido" %}<span class="tag" title="{{ device['tipo_motivo'] or '' }}">{{ device_type_label.get(t, t) }}</span>{% endif %}
       {% if is_gateway %}<span class="tag">gateway</span>{% endif %}
       {% if device["mac_aleatoria"] %}<span class="tag">MAC local/aleatoria</span>{% endif %}
     </p>
@@ -54,6 +56,15 @@
           {% endfor %}
         </select>
       </label>
+      <label>Tipo de dispositivo
+        {% set t = device["tipo_dispositivo"] or "desconocido" %}
+        <select name="tipo">
+          <option value="auto" {% if device["tipo_origen"] != "manual" %}selected{% endif %}>Automático ({{ device_type_label.get(t, t) }})</option>
+          {% for key, label in device_type_label.items() %}
+          <option value="{{ key }}" {% if device["tipo_origen"] == "manual" and t == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
       <button class="btn" type="submit">Guardar</button>
     </form>
 
@@ -77,6 +88,10 @@
 
     <hr>
     <dl class="kv">
+      {% set t = device["tipo_dispositivo"] or "desconocido" %}
+      <dt>Tipo</dt><dd>{{ device_type_label.get(t, t) }}
+        {% if device["tipo_origen"] == "manual" %}<span class="tag">manual</span>{% endif %}
+        {% if device["tipo_motivo"] %}<br><small class="muted">{{ device["tipo_motivo"] }}</small>{% endif %}</dd>
       <dt>Fabricante</dt><dd>{{ device["fabricante"] or "—" }}</dd>
       <dt>Hostname</dt><dd>{{ device["hostname"] or "—" }}</dd>
       <dt>Primera vez</dt><dd>{{ device["first_seen"]|ts }}</dd>

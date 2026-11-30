@@ -7,6 +7,7 @@ from typing import Any, Iterable
 
 from batrade.config import RiskyPort
 from batrade.db import get_meta, set_meta  # noqa: F401 - reexport usado por inventario/sensor
+from batrade.device_type import DEVICE_TYPE_ORIGINS, DEVICE_TYPES
 
 TRUST = ("confiable", "desconocido", "no_autorizado")
 DISPOSITIONS = ("sin_evaluar", "tp", "fp")
@@ -161,6 +162,35 @@ def set_device_state(conn: sqlite3.Connection, device_id: int, *,
     return cur.rowcount > 0
 
 
+def set_device_type(conn: sqlite3.Connection, device_id: int, tipo: str, *,
+                    origen: str = "auto", motivo: str | None = None,
+                    force: bool = False) -> bool:
+    """Actualiza el tipo clasificado del dispositivo (D-17).
+
+    Con ``origen='auto'`` y ``force=False`` nunca pisa un tipo fijado
+    manualmente por el operador (``tipo_origen = 'manual'``). Con ``force=True``
+    permite devolver un equipo manual a clasificación automática.
+    """
+    if tipo not in DEVICE_TYPES:
+        raise ValueError(f"tipo de dispositivo inválido: {tipo}")
+    if origen not in DEVICE_TYPE_ORIGINS:
+        raise ValueError(f"origen de clasificación inválido: {origen}")
+    motivo_limpio = (str(motivo).strip()[:200] or None) if motivo else None
+    if origen == "auto" and not force:
+        cur = conn.execute(
+            "UPDATE devices SET tipo_dispositivo = ?, tipo_origen = 'auto', "
+            "tipo_motivo = ? WHERE id = ? AND tipo_origen != 'manual'",
+            (tipo, motivo_limpio, device_id),
+        )
+    else:
+        cur = conn.execute(
+            "UPDATE devices SET tipo_dispositivo = ?, tipo_origen = ?, "
+            "tipo_motivo = ? WHERE id = ?",
+            (tipo, origen, motivo_limpio, device_id),
+        )
+    return cur.rowcount > 0
+
+
 def set_device_hostname_if_missing(conn: sqlite3.Connection, device_id: int,
                                    hostname: str) -> bool:
     """Rellena ``hostname`` si aún está vacío (nunca pisa un valor previo)."""
@@ -202,12 +232,15 @@ def approve_unknown_devices(conn: sqlite3.Connection, *,
 
 
 def list_devices(conn: sqlite3.Connection, *, estado: str | None = None,
-                 search: str | None = None, only_online: bool = False,
-                 limit: int = 500) -> list[sqlite3.Row]:
+                 tipo: str | None = None, search: str | None = None,
+                 only_online: bool = False, limit: int = 500) -> list[sqlite3.Row]:
     where, params = [], []
     if estado:
         where.append("estado_confianza = ?")
         params.append(estado)
+    if tipo:
+        where.append("tipo_dispositivo = ?")
+        params.append(tipo)
     if only_online:
         where.append("en_linea = 1")
     if search:
@@ -585,7 +618,8 @@ def export_rows(conn: sqlite3.Connection, what: str) -> list[dict[str, Any]]:
     if what == "devices":
         sql = (
             "SELECT id, mac, ip_actual, fabricante, hostname, alias, estado_confianza, "
-            "mac_aleatoria, first_seen, last_seen, en_linea FROM devices ORDER BY id"
+            "tipo_dispositivo, tipo_origen, mac_aleatoria, first_seen, last_seen, en_linea "
+            "FROM devices ORDER BY id"
         )
     elif what == "ports":
         sql = (

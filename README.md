@@ -112,7 +112,7 @@ batrade status
 | Route | Content |
 |---|---|
 | `/` | Summary: today's alerts by severity, devices online, unknown/unauthorized, latest events |
-| `/devices` | Inventory with trust state, vendor, hostname, last seen |
+| `/devices` | Inventory with trust state, device type, vendor, hostname, last seen |
 | `/events` | Alert history with severity, verification state and false-positive marking |
 | `/health` | Heartbeat, capabilities, mode, interface/subnet, tool status, UDP coverage |
 | `/learning` | Baseline review and `approve-baseline` button |
@@ -666,6 +666,7 @@ batrade/           Python package
   daemon.py        Background start/stop/status; systemd guard
   sensor.py        Monitoring daemon (multi-threaded)
   inventory.py     Device tracking and trust management
+  device_type.py   Explainable device-type classification (D-17)
   notify.py        Alert dispatch with retry and deduplication
   db.py            Schema, versioned migrations, backups and connections
   store.py         Data access layer (all SQL)
