@@ -4,11 +4,9 @@ Batrade es un SOC doméstico: IDS de sólo detección, con sensor en Python
 (`scapy`, `nmap`, `arp-scan`), panel Flask y notificaciones. Antes de escribir
 código, dos reglas del proyecto:
 
-- **Las decisiones de arquitectura viven en `DECISIONS.md`** (D-01…D-12). Es la
+- **Las decisiones de arquitectura viven en `DECISIONS.md`** (D-01…D-20). Es la
   fuente de verdad: si una propuesta contradice una decisión cerrada, se reabre
-  la decisión en el mismo cambio, no se ignora en el código. Hoy ese fichero no
-  está versionado; si no lo tienes, las decisiones que afecten a tu cambio se
-  citan (D-xx) y se explican en el PR.
+  la decisión en el mismo cambio, no se ignora en el código.
 - **Un cambio, una fase, un commit.** Nada de commits que mezclan refactor,
   feature y limpieza.
 
@@ -27,7 +25,7 @@ instala con el gestor de la distribución.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest                 # suite completa (≈480 tests, <60 s)
+.venv/bin/python -m pytest                 # suite completa (≈657 tests, ~60 s)
 .venv/bin/python -m pytest tests/test_flow.py -q
 .venv/bin/python -m pytest -k "panel and not slow"
 ```
@@ -54,16 +52,20 @@ Antes de enviar un cambio, como mínimo:
 3. **Nunca `shell=True`.** Los comandos externos se lanzan con listas de
    argumentos y con los objetivos validados como IPv4.
 4. **XML siempre con `defusedxml`**, nunca con `xml.etree` sobre entrada ajena.
-5. **El panel es de sólo lectura** salvo alias/confianza, `scan_requests` y
-   `events.disposicion`. Cualquier ruta nueva de escritura necesita CSRF,
-   sesión y test.
+5. **El panel es de sólo lectura** salvo alias/confianza/tipo de dispositivo,
+   `scan_requests`, `events.disposicion`, la aprobación de línea base
+   (`/learning/approve`) y la configuración de IA (`settings.llm.*`). Cualquier
+   ruta nueva de escritura necesita CSRF, sesión y test. La API key nunca se
+   escribe en SQLite: vive en memoria de la sesión o en `.env`.
 6. **Sin cambios de esquema sin migración probada.** Cada migración va con su
    test (incluido el caso mixto DDL+DML).
 7. **Sin dependencias nuevas** sin justificarlo en el PR y actualizar
    `pyproject.toml`. `numpy` es opcional (`[ml]`): el paquete debe importarse y
    funcionar sin él.
 8. **Los datos de red no son confiables** (hostnames, banners): se escapan al
-   pintarlos en HTML y al mandarlos a Telegram.
+   pintarlos en HTML, al mandarlos a Telegram y al construir prompts del LLM;
+   en el prompt de dispositivo van encapsulados en `<device_data>` y nunca se
+   interpretan como instrucciones.
 
 ## Estilo
 
@@ -79,9 +81,9 @@ Antes de enviar un cambio, como mínimo:
 
 ## Cómo proponer un cambio
 
-1. **Issue primero** para cambios de arquitectura, de esquema, de seguridad o
-   que toquen más de dos módulos. Un PR grande sin issue previo suele acabar en
-   discusión de diseño en vez de revisión.
+1. **Issue o PR de diseño primero** para cambios de arquitectura, de esquema, de
+   seguridad o que toquen más de dos módulos. Un PR grande sin debate previo
+   suele acabar en discusión de diseño en vez de revisión.
 2. **Rama por fase**: `feat/<tema>`, `fix/<tema>`, `docs/<tema>`.
 3. **PR con:** qué problema resuelve, qué decisión (D-xx) lo ampara o cuál hay
    que añadir, los tests nuevos, y el resultado de `pytest`. Si cambia
@@ -95,12 +97,13 @@ Antes de enviar un cambio, como mínimo:
 
 - Detección **activa** contra terceros (bloqueo, cortafuegos, ARP poisoning):
   Batrade detecta y avisa, no interviene la red.
-- Telemetría, analítica o llamadas a servicios externos que no sean los canales
-  de notificación que el operador configura.
+- Telemetría, analítica o llamadas a servicios externos no configurados por el
+  operador. Las únicas salidas son los canales de notificación y las consultas
+  LLM bajo demanda que el operador configure; nada se envía en segundo plano.
 - Cualquier cosa que exponga el panel fuera de loopback sin `DASHBOARD_TOKEN`;
   la validación de configuración y la CLI lo rechazan a propósito.
 - Código generado sin revisar, dependencias con licencia incompatible con la del
-  proyecto (ver D-12) y ficheros binarios grandes.
+  proyecto (ver D-13) y ficheros binarios grandes.
 
 ## Licencia de las contribuciones
 

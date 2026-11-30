@@ -7,6 +7,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ### Corregido
 - **El motor de flujos ya no puntúa flujos de menos de 3 paquetes** (`batrade/flow/engine.py`, D-14): el entrenamiento los descarta, así que el modelo nunca había visto uno y cada consulta DNS o intercambio ARP salía como `flow_anomaly`. Medido con `fixtures/pcaps/baseline.pcap`: 60 de sus 120 flujos superaban 0.95 al puntuarlos como el sensor; ahora, ninguno.
+- **Timeout de IA configurable y accionable**: `llm.timeout_s` pasa a 45 s por defecto (rango 1..120) para listar modelos y generar texto; un timeout explica el límite configurado en vez de mostrar el error crudo de `urllib`.
 
 ### Cambiado
 - `train_baseline.py` deja de presentar el score máximo de la línea base como garantía (es 0.90 por construcción) y dice si la línea base cumple D-15 y, si no, por qué.
@@ -14,12 +15,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Barra de severidad del día en `/`**: sustituye a las tarjetas «Alertas hoy» y «Falsos positivos hoy»; cada tramo (crítico, advertencia, informativo) crece en proporción a su recuento y `live.js` la refresca en cada sondeo, con singular/plural y etiqueta accesible.
 - Cabecera de página en `/` con la red, la interfaz y el estado de la línea base, y la hora del último sondeo correcto.
 - Las tablas anchas de `/`, `/devices` y `/events` se desplazan dentro de su recuadro en pantallas estrechas.
+- **`/config/llm` muestra la configuración activa** y detecta la clave en sesión o `.env`; si la clave es de `.env`, los campos quedan bloqueados y solo se permite probar la conexión. El botón **Desconectar / Cambiar API** borra la configuración del panel y la clave temporal, nunca el archivo `.env`.
 
 ### Añadido
 - **Holdout temporal en `scripts/train_baseline.py`** (`--holdout`, `--threshold`, D-15): entrena con el principio de la captura, puntúa el final como el sensor e informa del porcentaje de flujos sobre el umbral y de los avisos por día que supondría. La medida se guarda en el bloque `holdout` del JSON del modelo (`guardar_artefacto(..., holdout=)`), y `batrade/flow/training.py` expone `flows_from_pcap`, `separar_holdout`, `medir_holdout` y `motivos_linea_base_invalida`.
 - **`install.sh --ml`**: instala el extra `[ml]` (numpy) en el venv de `--system` y de `--venv`, y sin `--venv` lo exige entre los módulos. El instalador avisa siempre que falte numpy: sin él, el motor de flujos arranca con `DummyScorer` y no emite nada, y antes eso sólo quedaba en el log del sensor.
 - Fuente **JetBrains Mono** (SIL OFL 1.1) servida desde `batrade/dashboard/static/fonts/` con su licencia y declarada en `package-data`: el panel sigue funcionando sin internet.
 - `tests/test_dashboard_theme.py`: barra de severidad, recursos locales del CSS, fuente empaquetada y servida sin sesión.
+- **Feedback `tp`/`fp` y métricas por alerta (D-16)**: `/events` muestra precisión por tipo, `batrade stats [--days] [--json]` resume TP/FP y el reentrenamiento incorpora los `fp` sin contaminar el holdout ni multiplicar por `repeat_count`.
+- **Clasificación explicable de dispositivos (D-17)**: taxonomía cerrada (`router`, `camara`, `impresora`, `tv`, `movil`, `pc`, `servidor`, `iot`, `desconocido`), migración SQLite v3, filtro y edición manual en `/devices`, y contexto de tipo en las alertas.
+- **Políticas de puertos por rol (D-18)**: `evaluate_port_policy()` escala `port_risky` a `crit` y emite `port_policy` cuando un puerto no encaja con el rol (Telnet/SMB en cámaras o IoT, ADB en móviles, SSH en cámaras…).
+- **Configuración visual de IA y recomendaciones (D-19/D-20)**: `/config/llm` con proveedores OpenAI-compatible (DeepSeek, GLM, Together…), prueba de conexión y listado de modelos; `POST /devices/<id>/recomendar` genera un informe táctico con contexto de identidad, puertos y alertas, encapsulado en `<device_data>`.
+- **Renderizado Markdown seguro** en el panel de recomendaciones: negritas, listas, tablas y párrafos mediante nodos DOM, sin `innerHTML` ni librerías externas; el panel tiene scroll interno de 400 px.
+- **Nuevas suites**: `tests/test_flow_training.py`, `tests/test_feedback.py`, `tests/test_device_type.py`, `tests/test_port_policy.py`, `tests/test_llm.py` y `tests/test_llm_ui.py`.
 
 ## [0.1.0] - 2026-11-25
 

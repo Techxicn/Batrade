@@ -10,6 +10,8 @@ Batrade is a passive intrusion detection system for home and small-office networ
 - Rogue DHCP servers
 - Router reboots (gateway MAC change)
 - New or unauthorized devices joining the network
+- Device-type classification (router, camera, printer, TV, phone, PC, server, IoT) with explainable reasons and manual override (`D-17`)
+- Role-based port policies: Telnet or SMB on a camera/IoT device is critical even if the port is not in the generic risky list (`D-18`)
 - Risky open ports on known devices — TCP (Telnet, RDP, VNC, SMB…) and, with `CAP_NET_RAW`, UDP (UPnP/SSDP 1900, mDNS 5353)
 
 ## Requirements
@@ -294,7 +296,7 @@ Pending notifications are never removed: a network outage must not lose alerts. 
 
 ## Database schema and migrations
 
-The schema is versioned with `PRAGMA user_version` and an ordered `MIGRATIONS` list in `batrade/db.py`. `SCHEMA_VERSION` is derived from that list, so there is a single source of truth (currently v2). On startup (`init`, `doctor`, sensor, dashboard) only the pending migrations are applied, each one in its own transaction together with the version bump: a migration that fails leaves the schema and the version untouched. Migrations are additive and idempotent.
+The schema is versioned with `PRAGMA user_version` and an ordered `MIGRATIONS` list in `batrade/db.py`. `SCHEMA_VERSION` is derived from that list, so there is a single source of truth (currently **v3**, which adds the device-type columns and index). On startup (`init`, `doctor`, sensor, dashboard) only the pending migrations are applied, each one in its own transaction together with the version bump: a migration that fails leaves the schema and the version untouched. Migrations are additive and idempotent.
 
 Before migrating an existing database with data, a backup is written next to it as `<db>.bak-v<N>` with mode `600`; an existing backup is never overwritten (`-2`, `-3`, … are appended). A brand-new database receives every migration and ends at the latest version. `batrade init` and `batrade doctor` print the schema version actually stored in the file.
 
@@ -444,7 +446,7 @@ file. **Test connection** remains available to verify the `.env` configuration.
 The panel never rewrites `.env`.
 
 **Disconnect / Change API.** For panel-saved configurations, this button clears
-the `settings.llm.*` rows and the in-memory key for the current session, so the
+the `settings.llm.*` values and the in-memory key for the current session, so the
 next request starts from an empty configuration. It does not delete or modify
 `LLM_API_KEY` in `.env`; if that key exists, it becomes the fallback after the
 panel configuration is cleared.
@@ -739,6 +741,9 @@ Do **not** run `reset-db` to "finish" an update. It empties the history and the 
 - **Fedora/RHEL with SELinux** — a custom unit runs unconfined by default; if you add a policy, allow read access to the install path and write access to `var/`.
 - **No vendor names** — Batrade uses a local OUI file and falls back across the usual nmap, arp-scan and Wireshark locations. Install `nmap` or `arp-scan` to populate it; vendor names are cosmetic.
 - **Dashboard shows a stale gateway** — the sensor stores the learned gateway in `network_baseline`; rerun `batrade init` after changing networks.
+- **AI request times out** — raise `llm.timeout_s` in `config.yaml` (default 45 s, range 1..120) and restart the panel. The error now names the configured limit.
+- **AI fields are locked** — the active key comes from `.env`; edit `LLM_API_KEY` in the file and restart the panel. The screen only allows testing in that mode.
+- **AI key disappears after restart** — that is expected for a key pasted in the panel: it lives in process memory only. Put it in `.env` (mode `600`) for persistence.
 
 ## Running tests
 
@@ -747,21 +752,21 @@ pip install -e ".[dev]"    # pytest; on distribution-managed systems use a venv
 python3 -m pytest
 ```
 
-Tests cover the detection engine, rules, inventory, notification queue, store, dashboard routes (including write hardening and 503 on a busy database), the live-panel JSON endpoint and its cursor, secret redaction, configuration limits, file permissions, log rotation, interface auto-detection, migrations (with mixed DDL+DML), scan scheduling and close policy, target failures (timeout and truncated XML), `scan.exclude`, orphan XML cleanup, UDP parsing, ARP verification and thread supervision, retention, `reset-db`, the installer and project metadata. They run entirely offline and without privileges, using synthetic observations and the fixtures in `fixtures/pcaps/` and `fixtures/nmap/`. CI runs the suite on Python 3.11, 3.12 and 3.13 (`.github/workflows/tests.yml`).
+Tests cover the detection engine, rules, inventory, device-type classification and port policies, flow feedback/holdout and metrics, notification queue, store, dashboard routes (including write hardening and 503 on a busy database), the live-panel JSON endpoint and its cursor, the AI configuration screen and device recommendations (including static checks for the DOM-only Markdown renderer), secret redaction, configuration limits, file permissions, log rotation, interface auto-detection, migrations (with mixed DDL+DML), scan scheduling and close policy, target failures (timeout and truncated XML), `scan.exclude`, orphan XML cleanup, UDP parsing, ARP verification and thread supervision, retention, `reset-db`, the installer and project metadata. They run entirely offline and without privileges, using synthetic observations and the fixtures in `fixtures/pcaps/` and `fixtures/nmap/`. CI runs the suite on Python 3.11, 3.12 and 3.13 (`.github/workflows/tests.yml`).
 
 ## Project layout
 
 ```
 SECURITY.md        How to report a vulnerability, scope and disclosure timeline
 CONTRIBUTING.md    Tests, invariants, commit style and how to propose a change
-DECISIONS.md       Architecture decisions D-01..D-13
+DECISIONS.md       Architecture decisions D-01..D-20
 batrade/           Python package
   cli.py           Entry point, subcommands and root resolution
   daemon.py        Background start/stop/status; systemd guard
   sensor.py        Monitoring daemon (multi-threaded)
   inventory.py     Device tracking and trust management
   device_type.py   Explainable device-type classification (D-17) and port policies (D-18)
-  llm.py           On-demand alert explanation with OpenAI-compatible/Anthropic/Gemini/Ollama APIs (D-19)
+  llm.py           On-demand alert explanation, AI settings and device recommendations (D-19/D-20)
   notify.py        Alert dispatch with retry and deduplication
   db.py            Schema, versioned migrations, backups and connections
   store.py         Data access layer (all SQL)
@@ -804,7 +809,7 @@ tests/             pytest suite
 config.yaml        Main configuration
 install.sh         Multi-distro installer (repository, --system, --uninstall)
 .env.example       Secret variable names (values go only in .env)
-REPORTE_*.md       Change reports (sanitization, install/VM)
+REPORTE_*.md       Audit and change reports (REPORTE_FALLOS.md, historical triage)
 ```
 
 ## License
