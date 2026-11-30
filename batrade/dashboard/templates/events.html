@@ -21,6 +21,12 @@
       <option value="{{ t }}" {% if filtro.tipo == t %}selected{% endif %}>{{ t }}</option>
       {% endfor %}
     </select>
+    <select name="disposicion">
+      <option value="">Todas las disposiciones</option>
+      {% for key, label in disp_label.items() %}
+      <option value="{{ key }}" {% if filtro.disposicion == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
     <button class="btn" type="submit">Filtrar</button>
     <a class="btn ghost" href="{{ url_for('events') }}">Limpiar</a>
   </form>
@@ -34,7 +40,8 @@
           <th>Cuándo</th><th>Rep.</th><th>KPI</th></tr>
     </thead>
     <tbody id="events-tbody" data-csrf="{{ csrf }}"
-           data-sev="{{ filtro.severidad }}" data-tipo="{{ filtro.tipo }}">
+           data-sev="{{ filtro.severidad }}" data-tipo="{{ filtro.tipo }}"
+           data-disp="{{ filtro.disposicion }}">
     {% for e in events %}
       {% set oid = (origenes|default({})).get(e['id']) %}
       <tr data-evento-id="{{ e['id'] }}">
@@ -74,5 +81,45 @@
   </div>
   <p class="empty" id="events-empty" {% if events %}hidden{% endif %}>Sin alertas con ese filtro.</p>
 </section>
+
+{% if stats %}
+<section class="card" id="events-kpi">
+  <header class="card-head">
+    <h2>Precisión por tipo de alerta</h2>
+    <span class="muted">tasa FP sobre eventos evaluados (TP + FP)</span>
+  </header>
+  <div class="table-wrap">
+  <table class="table compact">
+    <thead>
+      <tr><th>Tipo</th><th>Total</th><th>Reales (TP)</th><th>Falsos pos. (FP)</th>
+          <th>Sin evaluar</th><th>Tasa FP</th></tr>
+    </thead>
+    <tbody>
+    {% for s in stats %}
+      <tr>
+        <td><a href="{{ url_for('events', tipo=s['tipo']) }}">{{ s['tipo'] }}</a></td>
+        <td class="mono">{{ s['total'] }}</td>
+        <td class="mono">{{ s['tp'] }}</td>
+        <td class="mono">
+          {% if s['fp'] %}
+            <a href="{{ url_for('events', tipo=s['tipo'], disposicion='fp') }}">{{ s['fp'] }}</a>
+          {% else %}0{% endif %}
+        </td>
+        <td class="mono">{{ s['sin_evaluar'] }}</td>
+        <td class="mono">
+          {% if s['tasa_fp'] is none %}
+            <span class="muted">—</span>
+          {% else %}
+            <span class="{{ 'crit-text' if s['tasa_fp'] >= 0.5 else ('warn-text' if s['tasa_fp'] >= 0.2 else 'ok-text') }}">{{ "%.0f%%"|format(s['tasa_fp'] * 100) }}</span>
+            <span class="muted small">({{ s['fp'] }}/{{ s['evaluados'] }})</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
 
 {% endblock %}
