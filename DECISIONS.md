@@ -305,3 +305,26 @@ un servidor es normal, pero Telnet/SMB en una cámara IP o ADB por red en un
 móvil son señales de compromiso o exposición grave. Reutilizar el `tipo` de
 D-17 evita añadir otra tabla de configuración obligatoria y prioriza alertas
 reales sin aumentar falsos positivos en ordenadores o servidores.
+
+---
+
+## D-19 · Explicador bajo demanda de alertas con cualquier LLM vía API key
+
+**Decisión.** `batrade/llm.py` explica alertas concretas bajo demanda (desde
+`/events/<id>/explicar` y `batrade explain <id>`) usando únicamente
+`urllib.request` de la biblioteca estándar, sin dependencias nuevas. Soporta
+los formatos de API `openai` (compatible con OpenAI, OpenRouter, Groq,
+DeepSeek, Mistral, xAI, Together y cualquier endpoint compatible), `anthropic`
+(Claude), `gemini` (Google) y `ollama`, permitiendo elegir libremente modelo y
+endpoint y pegar la API key al vuelo o guardarla en `.env` con permisos `600`
+(`llm.api_key_env`, por defecto `LLM_API_KEY`). Nunca se hacen llamadas
+automáticas en segundo plano, nunca se guarda la clave en `config.yaml`,
+SQLite ni cookies de sesión, se exige HTTPS para hosts públicos cuando se envía
+API key, y todo dato procedente de la red se sanea y encapsula en
+`<evento_json>...</evento_json>` con redacción de secretos previa.
+
+**Por qué.** El operador puede elegir el modelo y proveedor que prefiera sin
+atar Batrade a un SDK propietario ni a hardware capaz de correr un LLM local.
+Hacerlo estrictamente bajo demanda, mostrando antes el JSON saneado y aislando
+la API key en `.env` (o en memoria por petición), mantiene el control total de
+privacidad y las garantías de seguridad del panel.

@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -110,6 +111,26 @@ class FlowCfg:
     segmenter: str = "kmeans"
 
 
+LLM_PROVIDERS: tuple[str, ...] = ("openai", "anthropic", "gemini", "ollama")
+
+
+@dataclass(slots=True)
+class LlmCfg:
+    """Explicador bajo demanda de alertas con cualquier LLM vía API key (D-19)."""
+
+    # Proveedor de API: openai (compatible con OpenAI, OpenRouter, Groq,
+    # DeepSeek, Mistral, xAI, Together, LM Studio…), anthropic, gemini u ollama.
+    provider: str = "openai"
+    # Vacío = endpoint oficial del proveedor; rellenar para proveedores
+    # compatibles OpenAI (OpenRouter, Groq, DeepSeek...) o proxies propios.
+    endpoint: str = ""
+    model: str = "gpt-4o-mini"
+    api_key_env: str = "LLM_API_KEY"
+    api_key: str | None = field(default=None, repr=False)
+    timeout_s: float = 20.0
+    max_chars: int = 1600
+
+
 @dataclass(slots=True)
 class NotifyCfg:
     channels: list[dict[str, Any]] = field(default_factory=lambda: [{"type": "local"}])
@@ -147,6 +168,7 @@ class Config:
     scan: ScanCfg = field(default_factory=ScanCfg)
     detect: DetectCfg = field(default_factory=DetectCfg)
     flow: FlowCfg = field(default_factory=FlowCfg)
+    llm: LlmCfg = field(default_factory=LlmCfg)
     notify: NotifyCfg = field(default_factory=NotifyCfg)
     dashboard: DashboardCfg = field(default_factory=DashboardCfg)
     paths: PathsCfg = field(default_factory=PathsCfg)
@@ -289,6 +311,73 @@ def validar_host_expuesto(host: str, token: str | None) -> str | None:
             "definir DASHBOARD_TOKEN en .env (RNF-05)")
 
 
+def _es_host_local_o_privado(host: str) -> bool:
+    h = host.lower()
+    if h == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    return bool(ip.is_loopback or ip.is_private)
+
+
+def validar_endpoint_llm(endpoint: str, *, require_https: bool = False) -> str | None:
+    """Valida una URL de API LLM: http(s), sin credenciales embebidas ni controles.
+
+    Con ``require_https=True`` (cuando se envía una API key) exige HTTPS para
+    hosts públicos de internet, permitiendo HTTP únicamente en loopback o LAN
+    privada.
+    """
+    raw = str(endpoint or "").strip()
+    if not raw or any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw):
+        return f"llm.endpoint inválido: {endpoint!r}"
+    parts = urlsplit(raw)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return f"llm.endpoint debe ser una URL http(s) válida: {endpoint!r}"
+    if parts.username or parts.password:
+        return "llm.endpoint no admite credenciales embebidas en la URL"
+    if require_https and parts.scheme != "https" and not _es_host_local_o_privado(parts.hostname):
+        return (
+            f"llm.endpoint ({parts.hostname}) usa HTTP en claro hacia un host público; "
+            "usa HTTPS para no exponer tu API key"
+        )
+    return None
+
+
+def save_dotenv_secret(root: Path, key: str, value: str) -> Path:
+    """Guarda o actualiza una clave en ``<root>/.env`` con permisos ``0o600``."""
+    nombre = str(key or "").strip()
+    if not nombre or not all(c.isupper() or c.isdigit() or c == "_" for c in nombre) or not nombre[0].isalpha():
+        raise ValueError(f"nombre de variable inválido en .env: {key!r}")
+    secreto = str(value or "").strip()
+    if not secreto or any(ord(c) < 0x20 or ord(c) == 0x7F for c in secreto):
+        raise ValueError("la clave no puede estar vacía ni contener saltos de línea o controles")
+    ruta = Path(root) / ".env"
+    lineas: list[str] = []
+    if ruta.exists():
+        lineas = ruta.read_text(encoding="utf-8", errors="replace").splitlines()
+    actualizada = False
+    nuevas: list[str] = []
+    for linea in lineas:
+        stripped = linea.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k, _ = stripped.split("=", 1)
+            if k.strip() == nombre:
+                nuevas.append(f"{nombre}={secreto}")
+                actualizada = True
+                continue
+        nuevas.append(linea)
+    if not actualizada:
+        nuevas.append(f"{nombre}={secreto}")
+    ruta.write_text("\n".join(nuevas) + "\n", encoding="utf-8")
+    try:
+        ruta.chmod(0o600)
+    except OSError:  # pragma: no cover - sistemas sin permisos POSIX
+        pass
+    return ruta
+
+
 def load_config(path: str | Path = "config.yaml",
                 root: str | Path | None = None, *,
                 env: Mapping[str, str] | None = None) -> Config:
@@ -324,6 +413,7 @@ def load_config(path: str | Path = "config.yaml",
     scan_raw = data.get("scan") or {}
     det_raw = data.get("detect") or {}
     flow_raw = data.get("flow") or {}
+    llm_raw = data.get("llm") or {}
     not_raw = data.get("notify") or {}
     dash_raw = data.get("dashboard") or {}
     path_raw = data.get("paths") or {}
@@ -471,6 +561,34 @@ def load_config(path: str | Path = "config.yaml",
     if not 0.0 <= flow.anomaly_threshold <= 1.0:
         errors.append(
             f"flow.anomaly_threshold debe estar entre 0 y 1: {flow.anomaly_threshold}")
+    dotenv = dict(env or {})
+    llm_key_env = str(_get(llm_raw, "api_key_env", "LLM_API_KEY")).strip() or "LLM_API_KEY"
+    llm_api_key = (os.environ.get(llm_key_env) or dotenv.get(llm_key_env) or None)
+    if llm_api_key:
+        dotenv[llm_key_env] = llm_api_key
+    llm = LlmCfg(
+        provider=str(_get(llm_raw, "provider", "openai")).strip().lower(),
+        endpoint=str(_get(llm_raw, "endpoint", "") or "").strip(),
+        model=str(_get(llm_raw, "model", "gpt-4o-mini")).strip(),
+        api_key_env=llm_key_env,
+        api_key=llm_api_key,
+        timeout_s=float(_get(llm_raw, "timeout_s", 20.0)),
+        max_chars=int(_get(llm_raw, "max_chars", 1600)),
+    )
+    if llm.provider not in LLM_PROVIDERS:
+        errors.append(
+            f"llm.provider debe ser uno de {', '.join(LLM_PROVIDERS)}: {llm.provider!r}"
+        )
+    if not llm.model:
+        errors.append("llm.model no puede estar vacío")
+    if not 1.0 <= llm.timeout_s <= 120.0:
+        errors.append(f"llm.timeout_s fuera de rango 1..120: {llm.timeout_s}")
+    if not 200 <= llm.max_chars <= 8000:
+        errors.append(f"llm.max_chars fuera de rango 200..8000: {llm.max_chars}")
+    if llm.endpoint:
+        err_llm = validar_endpoint_llm(llm.endpoint, require_https=bool(llm.api_key))
+        if err_llm:
+            errors.append(err_llm)
     scan = ScanCfg(
         enabled=bool(_get(scan_raw, "enabled", True)),
         max_concurrent=max(1, int(_get(scan_raw, "max_concurrent", 2))),
@@ -491,7 +609,6 @@ def load_config(path: str | Path = "config.yaml",
         local_backups=int(_get(not_raw, "local_backups", 3)),
     )
     token_env = str(_get(dash_raw, "auth_token_env", "DASHBOARD_TOKEN"))
-    dotenv = dict(env or {})
     dashboard = DashboardCfg(
         host=str(_get(dash_raw, "host", "127.0.0.1")),
         port=int(_get(dash_raw, "port", 8000)),
@@ -604,8 +721,8 @@ def load_config(path: str | Path = "config.yaml",
         raise ConfigError(errors)
 
     cfg = Config(root=base, network=network, sensor=sensor, scan=scan,
-                 detect=detect, flow=flow, notify=notify, dashboard=dashboard,
-                 paths=paths,
+                 detect=detect, flow=flow, llm=llm, notify=notify,
+                 dashboard=dashboard, paths=paths,
                  interface_auto=interface_auto, cidr_auto=cidr_auto,
                  capture_explicit=capture_explicit, warnings=warnings,
                  secrets=dotenv)
