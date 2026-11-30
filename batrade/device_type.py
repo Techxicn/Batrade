@@ -265,3 +265,244 @@ def classify_device(
         confianza=_confianza(puntos[ganador]),
         motivos=tuple(motivos.get(ganador, ())),
     )
+
+
+# --------------------------------------------------------------------------- #
+# Políticas de puertos por tipo de dispositivo (D-18)
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True, slots=True)
+class PortPolicyHit:
+    """Incoherencia entre un puerto abierto y el rol del equipo."""
+
+    severidad: str          # "warn" | "crit"
+    motivo: str
+    accion: str
+
+
+_ACCION_AISLAR = (
+    "Desactivar el servicio en el equipo, actualizar su firmware o aislarlo en "
+    "una VLAN/red de invitados."
+)
+
+# Sólo se listan puertos claramente incoherentes con cada rol doméstico.
+# `pc`, `servidor` y `desconocido` no tienen restricciones extra por defecto
+# para no generar ruido en equipos legítimos de propósito general.
+_PORT_POLICIES: dict[str, dict[tuple[str, int], PortPolicyHit]] = {
+    "camara": {
+        ("tcp", 23): PortPolicyHit(
+            "crit",
+            "Una cámara IP con Telnet abierto es el blanco típico de botnets IoT.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 2323): PortPolicyHit(
+            "crit",
+            "Una cámara IP con Telnet alternativo abierto suele indicar firmware vulnerable o comprometido.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 445): PortPolicyHit(
+            "crit",
+            "Una cámara IP no debería exponer compartición SMB.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 139): PortPolicyHit(
+            "crit",
+            "Una cámara IP no debería exponer NetBIOS/SMB.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 3389): PortPolicyHit(
+            "crit",
+            "Una cámara IP no tiene escritorio remoto RDP legítimo.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 22): PortPolicyHit(
+            "warn",
+            "SSH abierto en una cámara IP suele ser acceso de depuración de fábrica o no esperado.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 21): PortPolicyHit(
+            "warn",
+            "FTP en una cámara IP expone credenciales de acceso en claro.",
+            _ACCION_AISLAR,
+        ),
+    },
+    "iot": {
+        ("tcp", 23): PortPolicyHit(
+            "crit",
+            "Un dispositivo IoT con Telnet abierto es altamente vulnerable a secuestro automatizado.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 2323): PortPolicyHit(
+            "crit",
+            "Un dispositivo IoT con Telnet alternativo abierto suele ser vector de botnets.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 445): PortPolicyHit(
+            "crit",
+            "Un dispositivo IoT no debería exponer compartición SMB.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 139): PortPolicyHit(
+            "crit",
+            "Un dispositivo IoT no debería exponer NetBIOS/SMB.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 3389): PortPolicyHit(
+            "crit",
+            "Un dispositivo IoT no tiene escritorio remoto RDP legítimo.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 5900): PortPolicyHit(
+            "warn",
+            "VNC expuesto en un dispositivo IoT es inusual y sin cifrar.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 22): PortPolicyHit(
+            "warn",
+            "SSH abierto en un dispositivo IoT suele ser innecesario o dejado por el fabricante.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 21): PortPolicyHit(
+            "warn",
+            "FTP en un dispositivo IoT expone credenciales en claro.",
+            _ACCION_AISLAR,
+        ),
+    },
+    "impresora": {
+        ("tcp", 23): PortPolicyHit(
+            "crit",
+            "Una impresora con Telnet activo permite cambiar su configuración sin cifrar.",
+            "Desactivar Telnet en la interfaz web de la impresora y usar HTTPS.",
+        ),
+        ("tcp", 2323): PortPolicyHit(
+            "crit",
+            "Una impresora con Telnet alternativo abierto permite gestión sin cifrar.",
+            "Desactivar Telnet en la configuración de red de la impresora.",
+        ),
+        ("tcp", 3389): PortPolicyHit(
+            "crit",
+            "Una impresora no debería exponer escritorio remoto RDP.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 5900): PortPolicyHit(
+            "warn",
+            "VNC expuesto en una impresora es inusual.",
+            _ACCION_AISLAR,
+        ),
+    },
+    "tv": {
+        ("tcp", 23): PortPolicyHit(
+            "crit",
+            "Un televisor o reproductor multimedia no debería exponer Telnet.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 2323): PortPolicyHit(
+            "crit",
+            "Un televisor o reproductor multimedia no debería exponer Telnet alternativo.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 445): PortPolicyHit(
+            "crit",
+            "Un televisor o reproductor multimedia no debería exponer SMB.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 139): PortPolicyHit(
+            "crit",
+            "Un televisor o reproductor multimedia no debería exponer NetBIOS/SMB.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 3389): PortPolicyHit(
+            "crit",
+            "Un televisor o reproductor multimedia no tiene escritorio remoto RDP legítimo.",
+            _ACCION_AISLAR,
+        ),
+        ("tcp", 22): PortPolicyHit(
+            "warn",
+            "SSH abierto en una Smart TV o reproductor suele ser depuración no deseada.",
+            _ACCION_AISLAR,
+        ),
+    },
+    "movil": {
+        ("tcp", 5555): PortPolicyHit(
+            "crit",
+            "ADB por red (5555/tcp) en un móvil permite control total del equipo sin cable.",
+            "Desactivar «Depuración inalámbrica / ADB por red» en las opciones de desarrollador.",
+        ),
+        ("tcp", 23): PortPolicyHit(
+            "crit",
+            "Un móvil o tablet no debería exponer Telnet.",
+            "Revisar apps instaladas y desconectar el dispositivo hasta verificarlo.",
+        ),
+        ("tcp", 2323): PortPolicyHit(
+            "crit",
+            "Un móvil o tablet no debería exponer Telnet alternativo.",
+            "Revisar apps instaladas y desconectar el dispositivo hasta verificarlo.",
+        ),
+        ("tcp", 445): PortPolicyHit(
+            "crit",
+            "Un móvil o tablet no debería exponer compartición SMB.",
+            "Revisar aplicaciones de compartición de archivos activas en el dispositivo.",
+        ),
+        ("tcp", 139): PortPolicyHit(
+            "crit",
+            "Un móvil o tablet no debería exponer NetBIOS/SMB.",
+            "Revisar aplicaciones de compartición de archivos activas en el dispositivo.",
+        ),
+        ("tcp", 3389): PortPolicyHit(
+            "crit",
+            "Un móvil o tablet no debería exponer escritorio remoto RDP.",
+            "Revisar aplicaciones de acceso remoto activas en el dispositivo.",
+        ),
+        ("tcp", 22): PortPolicyHit(
+            "warn",
+            "SSH abierto en un móvil o tablet es inusual salvo configuración explícita.",
+            "Confirmar que el servicio SSH fue instalado y protegido por ti.",
+        ),
+    },
+    "router": {
+        ("tcp", 23): PortPolicyHit(
+            "crit",
+            "El router con Telnet expuesto permite administrar toda la red en texto claro.",
+            "Desactivar Telnet en el router y usar únicamente SSH o HTTPS.",
+        ),
+        ("tcp", 2323): PortPolicyHit(
+            "crit",
+            "El router con Telnet alternativo expuesto permite administración en texto claro.",
+            "Desactivar el acceso Telnet en la administración del router.",
+        ),
+        ("tcp", 445): PortPolicyHit(
+            "crit",
+            "SMB en el router expone compartición de archivos en el equipo central de la red.",
+            "Desactivar la compartición USB/SMB del router si no es imprescindible.",
+        ),
+        ("tcp", 139): PortPolicyHit(
+            "crit",
+            "NetBIOS/SMB en el router aumenta la superficie de ataque del gateway.",
+            "Desactivar la compartición SMB/NetBIOS en el router.",
+        ),
+        ("tcp", 3389): PortPolicyHit(
+            "crit",
+            "Un router no debería exponer escritorio remoto RDP.",
+            "Revisar el reenvío de puertos y comprobar que el equipo no está comprometido.",
+        ),
+        ("tcp", 21): PortPolicyHit(
+            "warn",
+            "FTP en el router transmite credenciales de acceso en claro.",
+            "Desactivar el servidor FTP del router o sustituirlo por SFTP.",
+        ),
+    },
+}
+
+
+def evaluate_port_policy(tipo_dispositivo: str | None, protocol: str,
+                         port: int) -> PortPolicyHit | None:
+    """Devuelve la política infringida para ``(tipo_dispositivo, protocol, port)``, o ``None``."""
+    if not tipo_dispositivo:
+        return None
+    reglas = _PORT_POLICIES.get(str(tipo_dispositivo).lower())
+    if not reglas:
+        return None
+    try:
+        puerto = int(port)
+    except (TypeError, ValueError):
+        return None
+    return reglas.get((str(protocol).lower(), puerto))

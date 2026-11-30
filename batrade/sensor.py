@@ -832,6 +832,7 @@ class Sensor:
     def _scan_findings(self, conn, device_id: int, job: ScanJob, diff: dict,
                        result) -> list:
         from batrade.detect.observation import Finding
+        from batrade.device_type import DEVICE_TYPE_LABEL, evaluate_port_policy
 
         device = store.get_device(conn, device_id)
         nombre = (device["alias"] or device["hostname"] or device["ip_actual"]
@@ -840,25 +841,53 @@ class Sensor:
         tipo_disp = (str(device["tipo_dispositivo"])
                      if device and "tipo_dispositivo" in device.keys()
                      else "desconocido")
+        etiqueta_tipo = DEVICE_TYPE_LABEL.get(tipo_disp, tipo_disp)
         out = []
         for p in diff["new_risky"]:
+            pol = evaluate_port_policy(tipo_disp, p["protocol"], p["port"])
+            severidad = pol.severidad if pol is not None else "warn"
+            por_que = (f"{p['reason']}. {pol.motivo}" if pol is not None else p["reason"])
+            accion = (pol.accion if pol is not None else
+                      "Deshabilitar el servicio si no se usa, o aislar el "
+                      "dispositivo en una VLAN de invitados.")
+            detalle = {
+                "resumen": (f"{nombre} expone el puerto {p['port']}/{p['protocol']} "
+                            f"({p['service'] or 'servicio desconocido'})"),
+                "por_que": por_que,
+                "accion": accion,
+                "puerto": p["port"], "protocolo": p["protocol"],
+                "servicio": p["service"], "version": p.get("version"),
+                "tipo_dispositivo": tipo_disp,
+            }
+            if pol is not None:
+                detalle["politica_tipo"] = pol.motivo
             out.append(Finding(
-                tipo="port_risky", severidad="warn",
+                tipo="port_risky", severidad=severidad,
                 clave=f"port:risky:{device_id}:{p['protocol']}:{p['port']}",
                 ip_origen=device["ip_actual"] if device else job.ip,
                 mac_origen=device["mac"] if device else None,
-                detalle={
-                    "resumen": (f"{nombre} expone el puerto {p['port']}/{p['protocol']} "
-                                f"({p['service'] or 'servicio desconocido'})"),
-                    "por_que": p["reason"],
-                    "accion": ("Deshabilitar el servicio si no se usa, o aislar el "
-                               "dispositivo en una VLAN de invitados."),
-                    "puerto": p["port"], "protocolo": p["protocol"],
-                    "servicio": p["service"], "version": p.get("version"),
-                    "tipo_dispositivo": tipo_disp,
-                },
+                detalle=detalle,
             ))
         for p in diff["new_ports"]:
+            pol = evaluate_port_policy(tipo_disp, p["protocol"], p["port"])
+            if pol is not None:
+                out.append(Finding(
+                    tipo="port_policy", severidad=pol.severidad,
+                    clave=f"port:policy:{device_id}:{p['protocol']}:{p['port']}",
+                    ip_origen=device["ip_actual"] if device else job.ip,
+                    mac_origen=device["mac"] if device else None,
+                    detalle={
+                        "resumen": (f"{nombre} ({etiqueta_tipo}) expone el puerto "
+                                    f"incoherente {p['port']}/{p['protocol']}"),
+                        "por_que": pol.motivo,
+                        "accion": pol.accion,
+                        "puerto": p["port"], "protocolo": p["protocol"],
+                        "servicio": p.get("service"), "version": p.get("version"),
+                        "tipo_dispositivo": tipo_disp,
+                        "politica_tipo": pol.motivo,
+                    },
+                ))
+                continue
             if state != "confiable":
                 continue
             out.append(Finding(
