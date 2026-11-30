@@ -465,8 +465,11 @@ panel configuration is cleared.
   *Configure la IA en ajustes* until provider, model and key are available.
   `POST /devices/<id>/recomendar` builds a context with identity, open ports and
   the latest alerts, wraps it in `<device_data>...</device_data>`, and asks the
-  configured model for Markdown. The response is rendered with DOM text nodes,
-  never `innerHTML`.
+  configured model for a **brief tactical report**: risk, findings and a
+  numbered action list. The reply is parsed by a small built-in Markdown
+  renderer (bold, lists, tables and paragraphs) that creates DOM nodes with
+  `textContent` — never `innerHTML` — and long answers or wide tables scroll
+  inside the `.ai-panel` instead of breaking the page layout.
 - **No background calls.** Nothing is sent to a provider until the operator
   presses *Test*, *Explain* or *Request recommendations*. Only metadata already
   stored by Batrade is sent: no packet payloads or captures.
