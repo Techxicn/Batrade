@@ -20,8 +20,8 @@ from batrade.detect.observation import Finding
 from batrade.flow.collector import FlowCollector
 from batrade.flow.features import extract
 from batrade.flow.flow import Flow
-from batrade.flow.scorer import (DummyScorer, Scorer, SegmentadoScorer,
-                                 leer_artefacto)
+from batrade.flow.scorer import (MIN_PAQUETES_ENTRENAMIENTO, DummyScorer,
+                                 Scorer, SegmentadoScorer, leer_artefacto)
 
 log = logging.getLogger("batrade.flow.engine")
 
@@ -159,7 +159,16 @@ class FlowEngine:
 
     # ------------------------------------------------------------ puntuación
     def _evaluar(self, flujo: Flow) -> Finding | None:
-        """Puntúa un flujo cerrado y devuelve el hallazgo si supera el umbral."""
+        """Puntúa un flujo cerrado y devuelve el hallazgo si supera el umbral.
+
+        Los flujos con menos de ``MIN_PAQUETES_ENTRENAMIENTO`` paquetes no se
+        puntúan: el entrenamiento los descarta, así que el modelo nunca vio uno
+        y cualquier consulta DNS o intercambio ARP saldría como anómalo (D-14).
+        Los escaneos, que son flujos de uno o dos paquetes, son cosa de las
+        reglas (D-09).
+        """
+        if flujo.packets < MIN_PAQUETES_ENTRENAMIENTO:
+            return None
         caracteristicas = extract(flujo)
         score = float(self.scorer.score(caracteristicas))
         if score <= self.threshold:

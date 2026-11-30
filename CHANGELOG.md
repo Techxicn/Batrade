@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+### Corregido
+- **El motor de flujos ya no puntúa flujos de menos de 3 paquetes** (`batrade/flow/engine.py`, D-14): el entrenamiento los descarta, así que el modelo nunca había visto uno y cada consulta DNS o intercambio ARP salía como `flow_anomaly`. Medido con `fixtures/pcaps/baseline.pcap`: 60 de sus 120 flujos superaban 0.95 al puntuarlos como el sensor; ahora, ninguno.
+
 ### Cambiado
 - **Tema «Fósforo» en el panel web** (`batrade/dashboard/static/style.css`): estética de terminal con tipografía monoespaciada, esquinas rectas, navegación en vídeo inverso y etiquetas de severidad entre corchetes. Todos los colores pasan a variables de `:root` (contraste AA comprobado) y las ligaduras tipográficas se desactivan para que IPs, MACs y textos de red se lean tal cual.
 - **Barra de severidad del día en `/`**: sustituye a las tarjetas «Alertas hoy» y «Falsos positivos hoy»; cada tramo (crítico, advertencia, informativo) crece en proporción a su recuento y `live.js` la refresca en cada sondeo, con singular/plural y etiqueta accesible.

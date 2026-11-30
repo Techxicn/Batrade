@@ -209,7 +209,7 @@ The sensor has five modes (`sensor.mode`: `auto`, `live`, `degraded`, `replay`, 
 | `simulate` | `scapy` | Feeds the engine with built-in synthetic scenarios |
 | `auto` | — | Picks `live` or `degraded` based on available capabilities |
 
-**Flow engine (off by default).** `flow.enabled: false` keeps the sensor exactly as it was: no extra thread, no extra callback on the sniffer. When enabled, the sniffer hands every raw packet to `batrade/flow`, which groups conversations into a `flow.window_s` window, extracts features and scores each closed flow; a score above `flow.anomaly_threshold` becomes a `flow_anomaly` warning stored like any other finding.
+**Flow engine (off by default).** `flow.enabled: false` keeps the sensor exactly as it was: no extra thread, no extra callback on the sniffer. When enabled, the sniffer hands every raw packet to `batrade/flow`, which groups conversations into a `flow.window_s` window, extracts features and scores each closed flow; a score above `flow.anomaly_threshold` becomes a `flow_anomaly` warning stored like any other finding. Flows with fewer than 3 packets are not scored: training discards them, so the model has never seen one and every DNS lookup or ARP exchange would look anomalous (D-14). Short flows that matter (scans, sweeps) belong to the rules (D-09).
 
 The scorer is an isolation forest written against `numpy` (no scikit-learn), fed with a baseline of normal traffic:
 

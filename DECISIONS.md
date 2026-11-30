@@ -196,3 +196,20 @@ sustituye a D-12, que quedó obsoleta tras el PR #6.
 
 **Por qué.** Un repositorio sin licencia no se puede usar ni contribuir
 legalmente; la release v0.1.0 ya se publicó bajo MIT.
+
+---
+
+## D-14 · El motor de flujos sólo puntúa flujos con el mínimo de entrenamiento
+
+**Decisión.** `FlowEngine` no puntúa los flujos con menos de
+`MIN_PAQUETES_ENTRENAMIENTO` (3) paquetes, el mismo mínimo con el que
+`features_from_pcap` filtra el entrenamiento. Entrenamiento y puntuación usan la
+misma constante.
+
+**Por qué.** El modelo nunca ha visto un flujo de uno o dos paquetes y no puede
+juzgarlo. Medido: entrenando con `fixtures/pcaps/baseline.pcap` y puntuando ese
+mismo pcap como lo hace el sensor, 60 de sus 120 flujos (todas las consultas DNS
+y los intercambios ARP) superaban 0.95. Activar el motor con un modelo entrenado
+en tráfico real habría generado un aviso por cada consulta DNS. Los flujos cortos
+que sí importan, escaneos y barridos, los detectan `SynScanRule` y `ArpSweepRule`
+(D-09).

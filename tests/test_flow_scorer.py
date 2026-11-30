@@ -197,6 +197,36 @@ def test_el_motor_carga_el_modelo_si_existe(tmp_path, caplog):
     assert "modelo de flujos cargado" in caplog.text
 
 
+def test_la_propia_linea_base_no_dispara_el_motor(tmp_path):
+    """Regresión D-14: el tráfico con el que se entrenó no puede ser anómalo.
+
+    Antes, el motor puntuaba también los flujos de 1-2 paquetes (DNS, ARP) que
+    el entrenamiento descarta, y todos salían por encima de 0.95.
+    """
+    from scapy.all import PcapReader
+
+    from batrade.flow import FlowCollector
+
+    cfg = load_config(_escribir_cfg(tmp_path, "flow: { enabled: true }\n"), tmp_path)
+    pcap = tmp_path / "baseline.pcap"
+    write_baseline_pcap(str(pcap), cfg, clientes=12)
+    modelo = IsolationForestScorer(random_state=42)
+    modelo.fit(features_from_pcap(pcap))
+
+    colector, flujos, ultimo = FlowCollector(cfg.flow.window_s), [], 0
+    with PcapReader(str(pcap)) as lector:
+        for paquete in lector:
+            ultimo = int(float(paquete.time) * 1000)
+            flujos.extend(colector.add(paquete, ultimo))
+    flujos.extend(colector.flush(ultimo))
+    assert any(f.packets < 3 for f in flujos)     # el caso que fallaba está
+
+    motor = FlowEngine(cfg, scorer=modelo)
+    for flujo in flujos:
+        motor._evaluar(flujo)
+    assert motor.emitted == []
+
+
 def test_el_motor_usa_dummy_si_no_hay_modelo(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="batrade.flow.engine")
     cfg = load_config(_escribir_cfg(

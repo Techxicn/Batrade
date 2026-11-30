@@ -22,6 +22,7 @@ from batrade.config import ConfigError, load_config  # noqa: E402
 from batrade.flow import (DummyScorer, Flow, FlowCollector, FlowEngine,  # noqa: E402
                           FlowFeatures, Scorer, extract)
 from batrade.detect.sniffer import sniff_observations  # noqa: E402
+from batrade.flow.scorer import MIN_PAQUETES_ENTRENAMIENTO  # noqa: E402
 from batrade.sensor import Sensor  # noqa: E402
 
 from tests.conftest import SENSOR_MAC  # noqa: E402
@@ -206,6 +207,27 @@ def test_el_motor_emite_flow_anomaly_cuando_supera_el_umbral(tmp_path):
     json.dumps(hallazgo.detalle)          # el evento se guarda como JSON
 
 
+@pytest.mark.parametrize("paquetes", [0, 1, 2])
+def test_el_motor_no_puntua_flujos_que_el_entrenamiento_descarta(tmp_path, paquetes):
+    # Aunque el scorer lo diera todo por anómalo: el modelo nunca vio un flujo
+    # tan corto (training.features_from_pcap los tira) y no puede juzgarlo.
+    motor = FlowEngine(_config_con_motor(tmp_path), scorer=_TodoAnomalo())
+    flujo = _flujo_lleno(packets=paquetes, packet_sizes=[60] * paquetes,
+                         inter_arrival_ms=[100] * max(0, paquetes - 1))
+
+    assert motor._evaluar(flujo) is None
+    assert motor.emitted == []
+
+
+def test_el_motor_puntua_desde_el_minimo_de_entrenamiento(tmp_path):
+    motor = FlowEngine(_config_con_motor(tmp_path), scorer=_TodoAnomalo())
+    flujo = _flujo_lleno(packets=MIN_PAQUETES_ENTRENAMIENTO,
+                         packet_sizes=[60] * MIN_PAQUETES_ENTRENAMIENTO,
+                         inter_arrival_ms=[100] * (MIN_PAQUETES_ENTRENAMIENTO - 1))
+
+    assert motor._evaluar(flujo) is not None
+
+
 def test_el_motor_acota_emitted_sin_callback(tmp_path):
     motor = FlowEngine(_config_con_motor(tmp_path), scorer=_TodoAnomalo(),
                        max_emitted=3)
@@ -226,7 +248,12 @@ def test_el_motor_procesa_la_cola_y_entrega_el_hallazgo(tmp_path):
                        on_finding=recibidos.append)
     motor.start()
     try:
-        motor.enqueue(_tcp("10.0.0.1", 40000, "10.0.0.2", 22), 1000)
+        # Tres paquetes: con menos el motor no puntúa el flujo (D-14). Con la
+        # hora real, para que el motor no cierre el flujo tras el primero (cierra
+        # por reloj de pared) y lo cierre él solo al cumplir la ventana de 1 s.
+        ahora = int(time.time() * 1000)
+        for ts in (ahora, ahora + 10, ahora + 20):
+            motor.enqueue(_tcp("10.0.0.1", 40000, "10.0.0.2", 22), ts)
         limite = time.time() + 3
         while not recibidos and time.time() < limite:
             time.sleep(0.02)
