@@ -5,13 +5,16 @@ el script ``scripts/train_baseline.py`` es un envoltorio de estas funciones.
 """
 from __future__ import annotations
 
+import json
+import sqlite3
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from batrade import db, store
 from batrade.flow.collector import FlowCollector
-from batrade.flow.features import FlowFeatures, extract
+from batrade.flow.features import FlowFeatures, extract, features_from_dict
 from batrade.flow.flow import Flow
 from batrade.flow.scorer import MIN_PAQUETES_ENTRENAMIENTO, Scorer
 
@@ -155,3 +158,116 @@ def motivos_linea_base_invalida(flujos_entrenamiento: int,
         motivos.append(f"{medida.tasa:.2%} del holdout supera el umbral "
                        f"(máximo {TASA_HOLDOUT_MAX:.0%})")
     return motivos
+
+
+# --------------------------------------------------------------------------- #
+# Feedback del panel: marcas fp / tp en events (D-16)
+# --------------------------------------------------------------------------- #
+@dataclass(slots=True)
+class FeedbackFlujos:
+    """Features recuperadas de los avisos ``flow_anomaly`` marcados en el panel.
+
+    - ``fp`` son flujos que el operador declaró normales: entran en la línea
+      base al reentrenar.
+    - ``tp`` son anomalías confirmadas: no se entrenan, se usan para verificar
+      que añadir los ``fp`` no ha dejado de detectarlas.
+    - ``descartados_*`` cuenta filas sin ``features`` válidas o con menos de
+      ``MIN_PAQUETES_ENTRENAMIENTO`` paquetes (D-14).
+    """
+
+    fp: list[FlowFeatures] = field(default_factory=list)
+    tp: list[FlowFeatures] = field(default_factory=list)
+    descartados_fp: int = 0
+    descartados_tp: int = 0
+
+    @property
+    def descartados(self) -> int:
+        return self.descartados_fp + self.descartados_tp
+
+
+def _extraer_features_filas(filas: Sequence[sqlite3.Row],
+                            min_packets: int) -> tuple[list[FlowFeatures], int]:
+    """Reconstruye un vector por fila de evento; nunca multiplica por repeat_count."""
+    validas: list[FlowFeatures] = []
+    descartados = 0
+    for fila in filas:
+        try:
+            detalle = json.loads(fila["detalle_json"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            descartados += 1
+            continue
+        if not isinstance(detalle, dict):
+            descartados += 1
+            continue
+        feat = features_from_dict(detalle.get("features"))
+        if feat is None or feat.packets < min_packets:
+            descartados += 1
+            continue
+        validas.append(feat)
+    return validas, descartados
+
+
+def feedback_from_conn(conn: sqlite3.Connection,
+                       min_packets: int = MIN_PAQUETES_ENTRENAMIENTO) -> FeedbackFlujos:
+    """Lee ``fp`` y ``tp`` de ``flow_anomaly`` desde una conexión abierta."""
+    fp_rows = store.flow_anomalies_by_disposition(conn, "fp")
+    tp_rows = store.flow_anomalies_by_disposition(conn, "tp")
+    fp, desc_fp = _extraer_features_filas(fp_rows, min_packets)
+    tp, desc_tp = _extraer_features_filas(tp_rows, min_packets)
+    return FeedbackFlujos(fp=fp, tp=tp, descartados_fp=desc_fp, descartados_tp=desc_tp)
+
+
+def feedback_from_db(db_path: str | Path,
+                     min_packets: int = MIN_PAQUETES_ENTRENAMIENTO) -> FeedbackFlujos:
+    """Abre la base en sólo lectura y extrae el feedback ``fp``/``tp`` del panel."""
+    conn = db.connect(db_path, readonly=True)
+    try:
+        return feedback_from_conn(conn, min_packets=min_packets)
+    finally:
+        conn.close()
+
+
+@dataclass(slots=True)
+class MedidaFeedback:
+    """Comprobación del modelo reentrenado frente a las marcas del panel."""
+
+    umbral: float
+    fp_incorporados: int
+    fp_sobre_umbral: int
+    tp_evaluados: int
+    tp_detectados: int
+    descartados: int = 0
+
+    @property
+    def tp_perdidos(self) -> int:
+        return self.tp_evaluados - self.tp_detectados
+
+    def to_meta(self) -> dict[str, Any]:
+        """Bloque ``feedback`` del JSON del modelo."""
+        return {
+            "umbral": self.umbral,
+            "fp_incorporados": self.fp_incorporados,
+            "fp_sobre_umbral": self.fp_sobre_umbral,
+            "tp_evaluados": self.tp_evaluados,
+            "tp_detectados": self.tp_detectados,
+            "tp_perdidos": self.tp_perdidos,
+            "descartados": self.descartados,
+        }
+
+
+def medir_feedback(scorer: Scorer, feedback: FeedbackFlujos,
+                   umbral: float) -> MedidaFeedback:
+    """Evalúa cómo puntúa el modelo los ``fp`` incorporados y los ``tp`` conocidos.
+
+    Usa exactamente la misma regla que ``FlowEngine`` (avisa si ``score > umbral``).
+    """
+    fp_sobre = sum(1 for f in feedback.fp if float(scorer.score(f)) > umbral)
+    tp_det = sum(1 for f in feedback.tp if float(scorer.score(f)) > umbral)
+    return MedidaFeedback(
+        umbral=float(umbral),
+        fp_incorporados=len(feedback.fp),
+        fp_sobre_umbral=fp_sobre,
+        tp_evaluados=len(feedback.tp),
+        tp_detectados=tp_det,
+        descartados=feedback.descartados,
+    )

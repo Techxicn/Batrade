@@ -235,3 +235,30 @@ la condición de D-10 no podía fallar. El corte es temporal y no aleatorio
 porque un reparto al azar deja en el entrenamiento vecinos casi idénticos de los
 flujos de evaluación (la misma sesión partida por la ventana) y la medida sale
 optimista.
+
+---
+
+## D-16 · Las marcas `fp`/`tp` del panel alimentan el reentrenamiento y las métricas por regla
+
+**Decisión.** Los eventos `flow_anomaly` marcados como falso positivo (`fp`) en
+`/events` se pueden incorporar al reentrenamiento pasando `--db <sqlite>` a
+`scripts/train_baseline.py`. Se reconstruye un vector `FlowFeatures` por fila
+desde `detalle_json["features"]` (sin multiplicar por `repeat_count`), se
+descartan las filas corruptas o por debajo de `MIN_PAQUETES_ENTRENAMIENTO`
+(D-14), y se añaden sólo al entrenamiento, nunca al holdout temporal del pcap.
+Los eventos `flow_anomaly` marcados como reales (`tp`) no entran en la línea
+base: el script los puntúa con el modelo resultante y avisa si alguno cae por
+debajo del umbral. El resultado queda registrado en el bloque `feedback` del
+JSON del modelo. Además, `store.disposition_stats` calcula la tasa de falsos
+positivos por tipo de alerta sobre los eventos evaluados (`fp / (tp + fp)`),
+visible en `/events` y en `batrade stats`.
+
+**Por qué.** Sin este bucle, marcar alertas en `/events` sólo alimentaba un
+contador diario y no mejoraba el detector. No se multiplica por `repeat_count`
+porque el deduplicador sólo conserva las features del primer hallazgo y repetir
+un mismo vector sesgaría el submuestreo de 256 del Isolation Forest y de
+K-Means. Comprobar los `tp` conocidos detecta el riesgo propio de la calibración
+por máximo del scorer: incorporar un `fp` muy extremo eleva el techo de la línea
+base y podría hacer bajar por debajo del umbral a una anomalía real. La tasa de
+falsos positivos divide por `tp + fp` y no por el total de eventos para no
+maquillar el ruido cuando casi todas las alertas siguen sin evaluar.

@@ -315,16 +315,16 @@ def guardar_artefacto(path_npz: str | Path, path_json: str | Path,
                       global_if: IsolationForestScorer, *,
                       segmenter: "KMeansSegmenter | None" = None,
                       segmentado: "list[IsolationForestScorer | None] | None" = None,
-                      holdout: dict[str, Any] | None = None) -> None:
+                      holdout: dict[str, Any] | None = None,
+                      feedback: dict[str, Any] | None = None) -> None:
     """Escribe el artefacto completo: IF global + segmentador + IF por segmento.
 
     Todo va al mismo par ``.npz``/``.json``: los arrays del IF global sin
     prefijo (un lector antiguo sigue pudiendo cargarlo), los del segmentador con
     prefijo ``kmeans_`` y los de cada segmento con ``s<i>_``.
 
-    ``holdout`` es la medida sobre tráfico no visto (D-15). Sólo va al JSON:
-    no cambia cómo se carga ni cómo puntúa el modelo, y un lector que no la
-    conoce la ignora.
+    ``holdout`` (D-15) y ``feedback`` (D-16) sólo van al JSON: no cambian cómo
+    se carga ni cómo puntúa el modelo, y un lector que no los conoce los ignora.
     """
     from batrade import __version__
     if not global_if.trained:
@@ -343,6 +343,8 @@ def guardar_artefacto(path_npz: str | Path, path_json: str | Path,
     }
     if holdout is not None:
         meta["holdout"] = holdout
+    if feedback is not None:
+        meta["feedback"] = feedback
     if segmenter is not None:
         arrays.update(segmenter.to_arrays())
         meta["segmenter"] = segmenter.to_meta()
