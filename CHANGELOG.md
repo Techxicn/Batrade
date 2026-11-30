@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Corregido
 - **El motor de flujos ya no puntúa flujos de menos de 3 paquetes** (`batrade/flow/engine.py`, D-14): el entrenamiento los descarta, así que el modelo nunca había visto uno y cada consulta DNS o intercambio ARP salía como `flow_anomaly`. Medido con `fixtures/pcaps/baseline.pcap`: 60 de sus 120 flujos superaban 0.95 al puntuarlos como el sensor; ahora, ninguno.
 - **Timeout de IA configurable y accionable**: `llm.timeout_s` pasa a 45 s por defecto (rango 1..120) para listar modelos y generar texto; un timeout explica el límite configurado en vez de mostrar el error crudo de `urllib`.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "batrade"
-version = "0.1.0"
+version = "0.2.0"
 description = "Batrade Home-SOC: monitor local de red doméstica (IDS, solo detección)"
 readme = "README.md"
 license = { file = "LICENSE" }
