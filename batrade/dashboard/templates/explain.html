@@ -36,7 +36,10 @@
   </section>
 
   <aside class="card side">
-    <header class="card-head"><h2>Modelo y API key</h2></header>
+    <header class="card-head">
+      <h2>Modelo y API key</h2>
+      <a class="more" href="{{ url_for('llm_config') }}">IA →</a>
+    </header>
     <form method="post" action="{{ url_for('event_explain', event_id=event['id']) }}" autocomplete="off">
       <input type="hidden" name="csrf" value="{{ csrf }}">
 
@@ -70,12 +73,12 @@
 
       <label>API key
         <input type="password" name="api_key" autocomplete="new-password"
-               placeholder="{% if has_saved_key %}ya configurada en .env ({{ cfg.llm.api_key_env }}){% else %}sk-... / AIza... / sk-ant-...{% endif %}">
+               placeholder="{% if has_saved_key %}activa desde {{ key_source }}{% else %}sk-... / AIza... / sk-ant-...{% endif %}">
       </label>
 
       <label class="check">
-        <input type="checkbox" name="save_key" value="1">
-        <span>Guardar API key en <code>.env</code> (<code>{{ cfg.llm.api_key_env }}</code>, permisos 600)</span>
+        <input type="checkbox" name="remember_key" value="1">
+        <span>Recordar en la memoria de esta sesión (8 h, nunca en disco)</span>
       </label>
 
       <button class="btn" type="submit">Generar explicación</button>

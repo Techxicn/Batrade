@@ -751,14 +751,15 @@ def explain_event(
     if contexto is None:
         raise LookupError(f"no existe el evento #{event_id}")
 
+    base_llm = effective_llm_config(conn, cfg)
     efectivo = LlmCfg(
-        provider=(provider or cfg.llm.provider).strip().lower(),
-        endpoint=(cfg.llm.endpoint if endpoint is None else endpoint).strip(),
-        model=(model or cfg.llm.model).strip(),
-        api_key_env=cfg.llm.api_key_env,
-        api_key=(api_key.strip() if api_key and api_key.strip() else cfg.llm.api_key),
-        timeout_s=cfg.llm.timeout_s,
-        max_chars=cfg.llm.max_chars,
+        provider=(provider or base_llm.provider).strip().lower(),
+        endpoint=(base_llm.endpoint if endpoint is None else endpoint).strip(),
+        model=(model or base_llm.model).strip(),
+        api_key_env=base_llm.api_key_env,
+        api_key=(api_key.strip() if api_key and api_key.strip() else base_llm.api_key),
+        timeout_s=base_llm.timeout_s,
+        max_chars=base_llm.max_chars,
     )
     explicacion = explain_context(
         contexto,

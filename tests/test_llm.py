@@ -12,7 +12,7 @@ from batrade.config import ConfigError, LlmCfg, load_config, save_dotenv_secret,
 from batrade.dashboard.app import create_app
 from batrade.inventory import Inventory
 from batrade.llm import (LlmError, build_event_context, build_prompt,
-                         explain_context, explain_event)
+                         explain_context, explain_event, save_llm_settings)
 from batrade.net.oui import OuiDB
 
 _YAML_SIM = """
@@ -245,7 +245,7 @@ def test_cli_explain_dry_run_y_json(cfg_local, tmp_path, capsys):
                      "explain", "9999", "--dry-run"]) == 1
 
 
-def test_panel_explain_get_post_csrf_y_guardar_clave_en_env(cfg_local, monkeypatch):
+def test_panel_explain_get_post_csrf_y_clave_en_memoria_sesion(cfg_local, monkeypatch):
     eid = _seed_event(cfg_local)
     llamadas = []
 
@@ -274,7 +274,7 @@ def test_panel_explain_get_post_csrf_y_guardar_clave_en_env(cfg_local, monkeypat
     with client.session_transaction() as sess:
         csrf = sess["csrf"]
 
-    # POST con CSRF, modelo elegido y guardar clave en .env (600).
+    # POST con CSRF, modelo elegido y recordar clave solo en memoria de sesión (D-20).
     r_post = client.post(
         f"/events/{eid}/explicar",
         data={
@@ -283,21 +283,57 @@ def test_panel_explain_get_post_csrf_y_guardar_clave_en_env(cfg_local, monkeypat
             "model": "claude-sonnet-4-5",
             "endpoint": "https://api.anthropic.com",
             "api_key": "sk-ant-clave-de-prueba-1234",
-            "save_key": "1",
+            "remember_key": "1",
         },
     )
     assert r_post.status_code == 200
     html = r_post.data.decode("utf-8")
-    # Respuesta escapada (sin XSS) y API key nunca reflejada en HTML ni cookie.
+    # Respuesta escapada (sin XSS) y API key nunca reflejada en HTML ni escrita en .env.
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "sk-ant-clave-de-prueba-1234" not in html
     assert llamadas[-1]["provider"] == "anthropic"
     assert llamadas[-1]["model"] == "claude-sonnet-4-5"
+    assert not (cfg_local.root / ".env").exists()
 
-    env_file = cfg_local.root / ".env"
-    assert env_file.is_file()
-    assert env_file.stat().st_mode & 0o777 == 0o600
-    assert "LLM_API_KEY=sk-ant-clave-de-prueba-1234" in env_file.read_text(encoding="utf-8")
+    # Una segunda petición sin pegar la clave reutiliza la guardada en memoria de sesión.
+    r_post2 = client.post(
+        f"/events/{eid}/explicar",
+        data={
+            "csrf": csrf,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "endpoint": "https://api.anthropic.com",
+            "api_key": "",
+        },
+    )
+    assert r_post2.status_code == 200
+    assert llamadas[-1]["api_key"] == "sk-ant-clave-de-prueba-1234"
+
+
+def test_explain_event_hereda_config_guardada_en_panel(cfg_local):
+    eid = _seed_event(cfg_local)
+    conn = db.connect(cfg_local.paths.db)
+    try:
+        save_llm_settings(
+            conn,
+            provider="openai-compatible",
+            endpoint="https://api.deepseek.com/v1",
+            model="deepseek-chat",
+            ts=5000,
+        )
+        res = explain_event(
+            conn, eid, cfg_local,
+            api_key="sk-ds-heredada-1234",
+            opener=lambda req, timeout: _FakeResp(
+                {"choices": [{"message": {"content": "Heredado de /config/llm"}}]}
+            ),
+        )
+    finally:
+        conn.close()
+    assert res["provider"] == "openai-compatible"
+    assert res["model"] == "deepseek-chat"
+    assert res["endpoint"] == "https://api.deepseek.com/v1"
+    assert res["explicacion"] == "Heredado de /config/llm"
 
 
 def test_explain_event_usa_overrides_al_vuelo(cfg_local):
