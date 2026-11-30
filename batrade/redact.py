@@ -54,6 +54,8 @@ def redactar(texto: object, secretos: tuple[str, ...] | None = None) -> str:
     salida = _WEBHOOK_DISCORD.sub(f"https://discord.com/api/webhooks/{MARCA}", salida)
     salida = _RUTA_BOT.sub("/bot" + MARCA, salida)
     for valor in (secretos if secretos is not None else secretos_conocidos()):
+        if not valor:
+            continue
         salida = salida.replace(valor, MARCA)
     salida = _TOKEN_TELEGRAM.sub(MARCA, salida)
     return salida

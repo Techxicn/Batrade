@@ -39,6 +39,29 @@
     {% else %}
     <p class="empty">Sin datos de puertos todavía. Lanza un escaneo manual.</p>
     {% endif %}
+
+    <div class="card-foot ai-actions">
+      <span class="muted small">
+        Análisis contextual bajo demanda
+        {% if not llm_ready %}
+        · <a href="{{ url_for('llm_config') }}">configurar IA</a>
+        {% endif %}
+      </span>
+      <button class="btn" type="button" id="ai-recommend"
+              data-url="{{ url_for('device_recommend', device_id=device['id']) }}"
+              {% if llm_ready %}title="Generar recomendaciones con IA"
+              {% else %}disabled title="Configure la IA en ajustes"{% endif %}>
+        solicitar recomendaciones
+      </button>
+    </div>
+
+    <div class="ai-panel" id="ai-panel" hidden aria-live="polite">
+      <header class="ai-head">
+        <h2>Recomendaciones IA</h2>
+        <span class="muted small" id="ai-status"></span>
+      </header>
+      <div class="ai-body" id="ai-content"></div>
+    </div>
   </section>
 
   <aside class="card side">
@@ -139,4 +162,8 @@
   </section>
 </div>
 
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='ai.js') }}" defer></script>
 {% endblock %}

@@ -113,8 +113,10 @@ def _parser() -> argparse.ArgumentParser:
     exp_p = sub.add_parser("explain", parents=[common],
                            help="explica una alerta con cualquier LLM vía API key (D-19)")
     exp_p.add_argument("event_id", type=int, help="id del evento en la tabla events")
-    exp_p.add_argument("--provider", choices=["openai", "anthropic", "gemini", "ollama"],
-                       default=None, help="API de proveedor (openai sirve para OpenRouter, Groq, DeepSeek...)")
+    exp_p.add_argument("--provider",
+                       choices=["openai", "anthropic", "gemini", "ollama",
+                                "openai-compatible"],
+                       default=None, help="API de proveedor (openai-compatible sirve para OpenRouter, Groq, DeepSeek...)")
     exp_p.add_argument("--model", default=None, help="nombre exacto del modelo")
     exp_p.add_argument("--endpoint", default=None, help="URL base de la API (opcional)")
     exp_p.add_argument("--api-key-env", default=None,

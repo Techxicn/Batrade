@@ -1,7 +1,7 @@
 /* Panel en vivo de Batrade: sondea /api/live sin recargar la página.
  *
  * Reglas que este archivo respeta siempre:
- *  - sólo hace GET a la única ruta JSON del panel: nada de escrituras;
+ *  - sólo hace GET a la ruta JSON de lectura del panel: nada de escrituras;
  *  - ningún dato de la red pasa por innerHTML: todo texto entra por
  *    textContent y los atributos por setAttribute;
  *  - sin dependencias, CDN ni frameworks: funciona con el panel sin internet.

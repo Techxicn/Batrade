@@ -111,20 +111,24 @@ class FlowCfg:
     segmenter: str = "kmeans"
 
 
-LLM_PROVIDERS: tuple[str, ...] = ("openai", "anthropic", "gemini", "ollama")
+LLM_PROVIDERS: tuple[str, ...] = (
+    "openai", "anthropic", "gemini", "ollama", "openai-compatible",
+)
 
 
 @dataclass(slots=True)
 class LlmCfg:
     """Explicador bajo demanda de alertas con cualquier LLM vía API key (D-19)."""
 
-    # Proveedor de API: openai (compatible con OpenAI, OpenRouter, Groq,
-    # DeepSeek, Mistral, xAI, Together, LM Studio…), anthropic, gemini u ollama.
+    # Proveedor de API: openai (OpenAI oficial), openai-compatible (DeepSeek,
+    # GLM, OpenRouter, Groq, Mistral, xAI, Together, LM Studio…), anthropic,
+    # gemini u ollama.
     provider: str = "openai"
-    # Vacío = endpoint oficial del proveedor; rellenar para proveedores
-    # compatibles OpenAI (OpenRouter, Groq, DeepSeek...) o proxies propios.
+    # Vacío = endpoint oficial del proveedor; obligatorio para openai-compatible.
     endpoint: str = ""
-    model: str = "gpt-4o-mini"
+    # Sin modelo por defecto en el tipo genérico: lo elige el usuario o lo
+    # resuelve config.yaml. Evita enviar «gpt-4o-mini» a DeepSeek/GLM por error.
+    model: str = ""
     api_key_env: str = "LLM_API_KEY"
     api_key: str | None = field(default=None, repr=False)
     timeout_s: float = 20.0
@@ -566,10 +570,14 @@ def load_config(path: str | Path = "config.yaml",
     llm_api_key = (os.environ.get(llm_key_env) or dotenv.get(llm_key_env) or None)
     if llm_api_key:
         dotenv[llm_key_env] = llm_api_key
+    llm_provider = str(_get(llm_raw, "provider", "openai")).strip().lower()
+    # Un endpoint genérico no hereda el modelo por defecto de OpenAI: el usuario
+    # tiene que elegir el modelo real del proveedor (D-19).
+    llm_model_default = "" if llm_provider == "openai-compatible" else "gpt-4o-mini"
     llm = LlmCfg(
-        provider=str(_get(llm_raw, "provider", "openai")).strip().lower(),
+        provider=llm_provider,
         endpoint=str(_get(llm_raw, "endpoint", "") or "").strip(),
-        model=str(_get(llm_raw, "model", "gpt-4o-mini")).strip(),
+        model=str(_get(llm_raw, "model", llm_model_default)).strip(),
         api_key_env=llm_key_env,
         api_key=llm_api_key,
         timeout_s=float(_get(llm_raw, "timeout_s", 20.0)),
@@ -578,6 +586,11 @@ def load_config(path: str | Path = "config.yaml",
     if llm.provider not in LLM_PROVIDERS:
         errors.append(
             f"llm.provider debe ser uno de {', '.join(LLM_PROVIDERS)}: {llm.provider!r}"
+        )
+    if llm.provider == "openai-compatible" and not llm.endpoint:
+        errors.append(
+            "llm.endpoint es obligatorio con provider openai-compatible "
+            "(p. ej. https://api.deepseek.com/v1)"
         )
     if not llm.model:
         errors.append("llm.model no puede estar vacío")
