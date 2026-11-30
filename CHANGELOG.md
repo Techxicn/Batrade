@@ -5,13 +5,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+### Corregido
+- **El motor de flujos ya no puntúa flujos de menos de 3 paquetes** (`batrade/flow/engine.py`, D-14): el entrenamiento los descarta, así que el modelo nunca había visto uno y cada consulta DNS o intercambio ARP salía como `flow_anomaly`. Medido con `fixtures/pcaps/baseline.pcap`: 60 de sus 120 flujos superaban 0.95 al puntuarlos como el sensor; ahora, ninguno.
+
 ### Cambiado
+- `train_baseline.py` deja de presentar el score máximo de la línea base como garantía (es 0.90 por construcción) y dice si la línea base cumple D-15 y, si no, por qué.
 - **Tema «Fósforo» en el panel web** (`batrade/dashboard/static/style.css`): estética de terminal con tipografía monoespaciada, esquinas rectas, navegación en vídeo inverso y etiquetas de severidad entre corchetes. Todos los colores pasan a variables de `:root` (contraste AA comprobado) y las ligaduras tipográficas se desactivan para que IPs, MACs y textos de red se lean tal cual.
 - **Barra de severidad del día en `/`**: sustituye a las tarjetas «Alertas hoy» y «Falsos positivos hoy»; cada tramo (crítico, advertencia, informativo) crece en proporción a su recuento y `live.js` la refresca en cada sondeo, con singular/plural y etiqueta accesible.
 - Cabecera de página en `/` con la red, la interfaz y el estado de la línea base, y la hora del último sondeo correcto.
 - Las tablas anchas de `/`, `/devices` y `/events` se desplazan dentro de su recuadro en pantallas estrechas.
 
 ### Añadido
+- **Holdout temporal en `scripts/train_baseline.py`** (`--holdout`, `--threshold`, D-15): entrena con el principio de la captura, puntúa el final como el sensor e informa del porcentaje de flujos sobre el umbral y de los avisos por día que supondría. La medida se guarda en el bloque `holdout` del JSON del modelo (`guardar_artefacto(..., holdout=)`), y `batrade/flow/training.py` expone `flows_from_pcap`, `separar_holdout`, `medir_holdout` y `motivos_linea_base_invalida`.
+- **`install.sh --ml`**: instala el extra `[ml]` (numpy) en el venv de `--system` y de `--venv`, y sin `--venv` lo exige entre los módulos. El instalador avisa siempre que falte numpy: sin él, el motor de flujos arranca con `DummyScorer` y no emite nada, y antes eso sólo quedaba en el log del sensor.
 - Fuente **JetBrains Mono** (SIL OFL 1.1) servida desde `batrade/dashboard/static/fonts/` con su licencia y declarada en `package-data`: el panel sigue funcionando sin internet.
 - `tests/test_dashboard_theme.py`: barra de severidad, recursos locales del CSS, fuente empaquetada y servida sin sesión.
 

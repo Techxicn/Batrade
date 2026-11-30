@@ -42,8 +42,13 @@ def test_workflow_is_valid_yaml_and_runs_pytest():
     versiones = datos["jobs"]["pytest"]["strategy"]["matrix"]["python-version"]
     assert versiones == ["3.11", "3.12", "3.13"]
     pasos = " ".join(str(paso.get("run", "")) for paso in datos["jobs"]["pytest"]["steps"])
-    assert 'pip install -e ".[dev]"' in pasos
+    assert 'pip install -e ".[dev,ml]"' in pasos
     assert "pytest" in pasos
+    pasos_sin_ml = " ".join(
+        str(paso.get("run", "")) for paso in datos["jobs"]["pytest-sin-ml"]["steps"]
+    )
+    assert 'pip install -e ".[dev]"' in pasos_sin_ml
+    assert "pytest" in pasos_sin_ml
 
 
 def test_docs_refer_to_the_same_dev_extra():

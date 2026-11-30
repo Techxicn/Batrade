@@ -120,6 +120,8 @@ otro módulo, no el scorer por flujo.
 ## D-10 · La detección de balizamiento C2 por periodo largo requiere features
 agregadas por origen y una línea base real
 
+*Condición de datos sustituida por D-15 el 2026-11-29.*
+
 **Decisión.** El scorer por flujo (Isolation Forest sobre features por flujo)
 detecta anomalías globalmente raras (exfiltración, flujos con forma imposible),
 pero no una baliza C2 de periodo largo con jitter regular: con 10 features por
@@ -196,3 +198,40 @@ sustituye a D-12, que quedó obsoleta tras el PR #6.
 
 **Por qué.** Un repositorio sin licencia no se puede usar ni contribuir
 legalmente; la release v0.1.0 ya se publicó bajo MIT.
+
+---
+
+## D-14 · El motor de flujos sólo puntúa flujos con el mínimo de entrenamiento
+
+**Decisión.** `FlowEngine` no puntúa los flujos con menos de
+`MIN_PAQUETES_ENTRENAMIENTO` (3) paquetes, el mismo mínimo con el que
+`features_from_pcap` filtra el entrenamiento. Entrenamiento y puntuación usan la
+misma constante.
+
+**Por qué.** El modelo nunca ha visto un flujo de uno o dos paquetes y no puede
+juzgarlo. Medido: entrenando con `fixtures/pcaps/baseline.pcap` y puntuando ese
+mismo pcap como lo hace el sensor, 60 de sus 120 flujos (todas las consultas DNS
+y los intercambios ARP) superaban 0.95. Activar el motor con un modelo entrenado
+en tráfico real habría generado un aviso por cada consulta DNS. Los flujos cortos
+que sí importan, escaneos y barridos, los detectan `SynScanRule` y `ArpSweepRule`
+(D-09).
+
+---
+
+## D-15 · La línea base se valida con un holdout temporal
+
+**Decisión.** La condición de datos de D-10 («score máximo <= 0.90») se
+sustituye por una medida sobre tráfico que el modelo no vio. `train_baseline.py
+--holdout F` entrena con el principio de la captura, puntúa el final como lo
+haría el sensor y guarda el resultado en el JSON del modelo. Una línea base es
+válida, y la Fase 3.5 puede abrirse, con al menos 300 flujos de entrenamiento y
+como mucho un 1 % del holdout por encima del umbral. El 1 % es provisional: se
+revisa con la primera captura real. El modelo guardado es el que se midió,
+entrenado sin el holdout.
+
+**Por qué.** El score calibrado es el percentil del flujo dentro de su propia
+línea base escalado a 0.9, así que el máximo del entrenamiento es 0.90 siempre:
+la condición de D-10 no podía fallar. El corte es temporal y no aleatorio
+porque un reparto al azar deja en el entrenamiento vecinos casi idénticos de los
+flujos de evaluación (la misma sesión partida por la ventana) y la medida sale
+optimista.

@@ -12,6 +12,7 @@
 # Modo repositorio: --install-deps, --venv, --systemd, --link
 # Modo sistema:     --prefix DIR, --start, --dry-run
 # Acceso remoto:    --proxy (sólo imprime la receta del reverse proxy TLS)
+# Motor de flujos:  --ml (instala numpy, el extra [ml]; con --system o --venv)
 # Desinstalación:   --uninstall [--purge] [--yes] [--dry-run]
 #
 # Variables de entorno:
@@ -37,6 +38,7 @@ UNINSTALL=0
 PURGE=0
 SHOW_PROXY=0
 ASSUME_YES=0
+INSTALL_ML=0
 
 usage() {
     awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"
@@ -55,6 +57,7 @@ while [[ $# -gt 0 ]]; do
         --uninstall) UNINSTALL=1 ;;
         --purge) PURGE=1 ;;
         --yes|-y) ASSUME_YES=1 ;;
+        --ml) INSTALL_ML=1 ;;
         --prefix)
             [[ $# -ge 2 ]] || { echo "ERROR: --prefix necesita un directorio" >&2; exit 2; }
             PREFIX="$2"
@@ -123,6 +126,19 @@ run() {
         return 0
     fi
     "$@"
+}
+
+# Sin numpy el motor de flujos arranca igual, pero con DummyScorer: no emite
+# nada y sólo lo dice el log del sensor. Se avisa aquí, que es donde se ve.
+report_ml() {
+    if ((DRY_RUN)); then
+        return 0
+    fi
+    if "$1" -c 'import numpy' >/dev/null 2>&1; then
+        say "ml" "numpy disponible (motor de flujos)"
+    else
+        say "ml" "sin numpy: el motor de flujos no puntuará (reinstala con --ml)"
+    fi
 }
 
 # --proxy sale antes de todo lo demás: ni root, ni prefijo, ni
@@ -333,7 +349,12 @@ do_system() {
         run "$PY" -m venv "$venv"
     fi
     run "$venv/bin/python" -m pip install --quiet --upgrade pip || true
-    run "$venv/bin/python" -m pip install --quiet -e "$PREFIX"
+    local objetivo_pip="$PREFIX"
+    if ((INSTALL_ML)); then
+        objetivo_pip="${PREFIX}[ml]"
+    fi
+    run "$venv/bin/python" -m pip install --quiet -e "$objetivo_pip"
+    report_ml "$venv/bin/python"
 
     if [[ -f "$PREFIX/.env" ]]; then
         say ".env" "existente conservado (permisos sin cambios)"
@@ -501,19 +522,26 @@ if ((USE_VENV)); then
     fi
     PY_BIN="$ROOT/.venv/bin/python"
     "$PY_BIN" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-    if ! "$PY_BIN" -m pip install --quiet -e "$ROOT"; then
+    objetivo_pip="$ROOT"
+    if ((INSTALL_ML)); then
+        objetivo_pip="${ROOT}[ml]"
+    fi
+    if ! "$PY_BIN" -m pip install --quiet -e "$objetivo_pip"; then
         echo "ERROR: pip no pudo instalar las dependencias del proyecto" >&2
         exit 3
     fi
     say "venv" "$ROOT/.venv"
 fi
 
-if ! "$PY_BIN" - <<'PYEOF'
+if ! BATRADE_NEED_ML="$INSTALL_ML" "$PY_BIN" - <<'PYEOF'
 import importlib.util
+import os
 import sys
 
 need = {"yaml": "PyYAML", "flask": "Flask",
         "defusedxml": "defusedxml", "scapy": "scapy"}
+if os.environ.get("BATRADE_NEED_ML") == "1":
+    need["numpy"] = "numpy"
 missing = [pkg for mod, pkg in need.items()
            if importlib.util.find_spec(mod) is None]
 if missing:
@@ -521,10 +549,15 @@ if missing:
     sys.exit(3)
 PYEOF
 then
-    echo "  sugerencia  : bash install.sh --venv   (todo en .venv, sin tocar el sistema)"
+    if ((INSTALL_ML)); then
+        echo "  sugerencia  : bash install.sh --venv --ml   (todo en .venv, sin tocar el sistema)"
+    else
+        echo "  sugerencia  : bash install.sh --venv   (todo en .venv, sin tocar el sistema)"
+    fi
     exit 3
 fi
 say "módulos" "completos"
+report_ml "$PY_BIN"
 
 mkdir -p var/scans var/log
 chmod 700 var/scans 2>/dev/null || true
