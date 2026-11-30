@@ -38,6 +38,8 @@ if TYPE_CHECKING:  # sólo para anotaciones: `from __future__ import annotations
 
 TRUST_LABEL = {"confiable": "Confiable", "desconocido": "Desconocido",
                "no_autorizado": "No autorizado"}
+DISP_LABEL = {"sin_evaluar": "Sin evaluar", "tp": "Real (TP)",
+              "fp": "Falso positivo (FP)"}
 log = logging.getLogger("batrade.dashboard")
 SEV_LABEL = {"info": "Informativo", "warn": "Advertencia", "crit": "Crítico"}
 SEV_ICON = {"info": "·", "warn": "!", "crit": "!!"}
@@ -439,11 +441,18 @@ def create_app(cfg: Config) -> Flask:
         conn = get_db()
         severidad = request.args.get("severidad") or None
         tipo = request.args.get("tipo") or None
-        rows = store.list_events(conn, severidad=severidad, tipo=tipo, limit=300)
+        raw_disp = request.args.get("disposicion") or None
+        disposicion = raw_disp if raw_disp in store.DISPOSITIONS else None
+        rows = store.list_events(conn, severidad=severidad, tipo=tipo,
+                                 disposicion=disposicion, limit=300)
         tipos = store.list_event_types(conn)
-        return render_template("events.html", events=rows, tipos=tipos,
-                               origenes=_origenes(conn, rows),
-                               filtro={"severidad": severidad or "", "tipo": tipo or ""})
+        stats = store.disposition_stats(conn)
+        return render_template(
+            "events.html", events=rows, tipos=tipos, stats=stats,
+            disp_label=DISP_LABEL, origenes=_origenes(conn, rows),
+            filtro={"severidad": severidad or "", "tipo": tipo or "",
+                    "disposicion": disposicion or ""},
+        )
 
     @app.route("/events/<int:event_id>/disposicion", methods=["POST"])
     def event_disposition(event_id: int):  # noqa: ANN202

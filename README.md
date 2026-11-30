@@ -224,6 +224,8 @@ python scripts/train_baseline.py --pcap fixtures/pcaps/baseline.pcap \
     --out var/flow_model --segmenter segmentado
 # with a capture of your network: keep the last 20 % aside to measure false positives (D-15)
 python scripts/train_baseline.py --pcap baseline.pcap --out var/flow_model --holdout 0.2
+# retraining with panel feedback: fold `fp`-labeled flow anomalies into the baseline and check `tp` ones (D-16)
+python scripts/train_baseline.py --pcap baseline.pcap --out var/flow_model --holdout 0.2 --db var/batrade.db
 ```
 
 `flow.segmenter` matches the flag: `none` scores with the global forest, `kmeans` keeps the same score and only labels each flow with its segment, `segmentado` scores with the forest of the flow's segment (a segment with fewer flows than the training minimum falls back to the global one). The number of segments is chosen once from the baseline (2..8, by silhouette) and stored in the JSON. `segmentado` is **experimental** (D-11): with a 60-flow synthetic baseline it *worsens* the separation (C2 0.9826 -> 0.9538, a normal flow 0.42 -> 0.83) because a 14-26 flow segment gives each score step a resolution of ~4 %. Do not enable it until you retrain with hundreds or thousands of flows per segment and the measurement improves.
@@ -233,6 +235,8 @@ python scripts/train_baseline.py --pcap baseline.pcap --out var/flow_model --hol
 That writes `var/flow_model.npz` (the trees) and `var/flow_model.json` (format version, tree count, seed, training date, pcap hash, Batrade version and, with `--holdout`, the held-out measurement). Without a model — or without `numpy` — the engine falls back to `DummyScorer`, logs `modelo no entrenado` and emits nothing. There is a synthetic baseline capture in `fixtures/pcaps/baseline.pcap` (normal sessions, DNS and ARP) so the command works out of the box; retrain on a capture of *your* network before trusting it. Scores stay at or below `0.9` for flows inside the baseline and climb towards `1.0` only beyond it, so a threshold of `0.95` means "nothing like this was in the baseline" while `0.99` demands an even clearer outlier.
 
 That holds by construction, so the training scores say nothing about false positives. `--holdout 0.2` trains on the first 80 % of the capture (by time), scores the last 20 % the way the sensor would and prints how many flows cross `--threshold` (set it to your `flow.anomaly_threshold`) and how many alerts per day that rate means before deduplication. The saved model is the one that was measured. The script also says whether the baseline passes D-15 and, if not, why.
+
+**Retraining with panel labels (D-16).** When you mark a `flow_anomaly` alert as a false positive (`fp`) in `/events`, its feature vector is already stored in `detalle_json`. Passing `--db var/batrade.db` to `train_baseline.py` adds those `fp` vectors to the training set (never to the temporal holdout), verifies that any `flow_anomaly` marked as real (`tp`) still stays above `--threshold`, and records the summary under `feedback` in the model JSON. Use `/events` or `batrade stats` to inspect the per-rule false-positive rate across evaluated alerts.
 
 **Capturing your baseline.** Leave the sensor running in `live` mode with `flow.enabled: false`, so its own ARP sweeps are part of what is normal, and capture on the capture interface with the sniffer's filter. Do not pass `-s`: packet sizes are features, and truncated packets teach the model something else.
 
@@ -357,6 +361,7 @@ Commands:
   approve-baseline  Mark all current devices as trusted
   reset-db          Wipe data and scan artifacts (root only, sensor stopped)
   export            Export devices, events, or ports as CSV or JSON
+  stats             Show per-rule TP/FP counts, false-positive rates, and ML feedback readiness
 
 Global options:
   --config FILE     Path to config.yaml (default: config.yaml)

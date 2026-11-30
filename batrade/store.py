@@ -9,6 +9,7 @@ from batrade.config import RiskyPort
 from batrade.db import get_meta, set_meta  # noqa: F401 - reexport usado por inventario/sensor
 
 TRUST = ("confiable", "desconocido", "no_autorizado")
+DISPOSITIONS = ("sin_evaluar", "tp", "fp")
 SEVERITY_ORDER = {"info": 0, "warn": 1, "crit": 2}
 NOTIFY_SEVERITIES = ("warn", "crit")
 
@@ -532,7 +533,8 @@ def notification_failed(conn: sqlite3.Connection, queue_id: int, error: str,
 
 
 def list_events(conn: sqlite3.Connection, *, severidad: str | None = None,
-                tipo: str | None = None, since: int | None = None,
+                tipo: str | None = None, disposicion: str | None = None,
+                since: int | None = None,
                 limit: int = 200) -> list[sqlite3.Row]:
     where, params = [], []
     if severidad:
@@ -541,6 +543,9 @@ def list_events(conn: sqlite3.Connection, *, severidad: str | None = None,
     if tipo:
         where.append("tipo = ?")
         params.append(tipo)
+    if disposicion:
+        where.append("disposicion = ?")
+        params.append(disposicion)
     if since:
         where.append("last_ts >= ?")
         params.append(since)
@@ -618,10 +623,69 @@ def false_positives_since(conn: sqlite3.Connection, since: int) -> int:
 
 
 def set_disposition(conn: sqlite3.Connection, event_id: int, disposicion: str) -> bool:
-    if disposicion not in ("sin_evaluar", "tp", "fp"):
+    if disposicion not in DISPOSITIONS:
         raise ValueError(f"disposición inválida: {disposicion}")
     cur = conn.execute("UPDATE events SET disposicion = ? WHERE id = ?", (disposicion, event_id))
     return cur.rowcount > 0
+
+
+def disposition_stats(conn: sqlite3.Connection, *,
+                      since: int | None = None) -> list[dict[str, Any]]:
+    """Resumen de marcas ``tp``/``fp`` por tipo de alerta.
+
+    ``tasa_fp`` divide los falsos positivos entre los eventos *evaluados*
+    (``tp + fp``), no entre el total: con 100 alertas sin revisar y 2 marcadas
+    como ``fp``, decir «2 % de falsos positivos» engañaría. Si no hay ningún
+    evento evaluado para un tipo, ``tasa_fp`` es ``None``.
+    """
+    where = ""
+    params: list[Any] = []
+    if since is not None:
+        where = "WHERE last_ts >= ? "
+        params.append(int(since))
+    rows = conn.execute(
+        "SELECT tipo, "
+        "COUNT(*) AS total, "
+        "COALESCE(SUM(CASE WHEN disposicion = 'tp' THEN 1 ELSE 0 END), 0) AS tp, "
+        "COALESCE(SUM(CASE WHEN disposicion = 'fp' THEN 1 ELSE 0 END), 0) AS fp, "
+        "COALESCE(SUM(CASE WHEN disposicion = 'sin_evaluar' THEN 1 ELSE 0 END), 0) AS sin_evaluar "
+        f"FROM events {where}"
+        "GROUP BY tipo ORDER BY fp DESC, total DESC, tipo ASC",
+        params,
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        tp = int(r["tp"])
+        fp = int(r["fp"])
+        evaluados = tp + fp
+        out.append({
+            "tipo": str(r["tipo"]),
+            "total": int(r["total"]),
+            "tp": tp,
+            "fp": fp,
+            "sin_evaluar": int(r["sin_evaluar"]),
+            "evaluados": evaluados,
+            "tasa_fp": (fp / evaluados) if evaluados > 0 else None,
+        })
+    return out
+
+
+def flow_anomalies_by_disposition(conn: sqlite3.Connection,
+                                  disposicion: str) -> list[sqlite3.Row]:
+    """Eventos ``flow_anomaly`` etiquetados por el operador (``fp`` o ``tp``).
+
+    Orden determinista por ``ts ASC, id ASC``: el reentrenamiento usa el orden
+    de entrada para muestrear con semilla fija (D-16).
+    """
+    if disposicion not in ("tp", "fp"):
+        raise ValueError(f"disposición de feedback inválida: {disposicion}")
+    return list(conn.execute(
+        "SELECT id, ts, first_ts, last_ts, ip_origen, ip_destino, repeat_count, "
+        "disposicion, detalle_json "
+        "FROM events WHERE tipo = 'flow_anomaly' AND disposicion = ? "
+        "ORDER BY ts ASC, id ASC",
+        (disposicion,),
+    ))
 
 
 # --------------------------------------------------------------------------- #

@@ -353,6 +353,7 @@
     if (!tbody) return;
     var filtroSev = tbody.dataset.sev || "";
     var filtroTipo = tbody.dataset.tipo || "";
+    var filtroDisp = tbody.dataset.disp || "";
     var agregados = 0;
     // Llegan en orden ascendente. Insertar cada uno arriba deja el más nuevo
     // en la primera fila.
@@ -361,6 +362,8 @@
       if (!ev) continue;
       if (filtroSev && ev.severidad !== filtroSev) continue;
       if (filtroTipo && ev.tipo !== filtroTipo) continue;
+      // Un evento recién llegado siempre nace como sin_evaluar.
+      if (filtroDisp && filtroDisp !== "sin_evaluar") continue;
       if (tbody.querySelector("tr[data-evento-id='" + String(ev.id) + "']")) continue;
       tbody.insertBefore(filaEvento(ev, tbody.dataset.csrf || ""), tbody.firstElementChild);
       agregados++;

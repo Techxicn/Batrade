@@ -1,8 +1,11 @@
 """Características de un flujo, listas para puntuar o serializar."""
 from __future__ import annotations
 
+import math
 import statistics
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from batrade.flow.flow import Flow
 
@@ -80,4 +83,70 @@ def extract(flujo: Flow) -> FlowFeatures:
         ratio_syn_ack=min(float(ratio), RATIO_SYN_ACK_MAX),
         puertos_distintos_por_ip_origen=1 if paquetes else 0,
         destinos_distintos_por_ip_origen=1 if paquetes else 0,
+    )
+
+
+def _entero_no_negativo(valor: Any) -> int | None:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        return None
+    return valor if valor >= 0 else None
+
+
+def _flotante_finito(valor: Any) -> float | None:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    numero = float(valor)
+    return numero if math.isfinite(numero) else None
+
+
+def features_from_dict(data: Any) -> FlowFeatures | None:
+    """Reconstruye ``FlowFeatures`` desde ``detalle_json["features"]``.
+
+    Devuelve ``None`` si el diccionario está incompleto o tiene tipos
+    corruptos, para que una fila antigua o dañada en ``events`` nunca rompa un
+    reentrenamiento (D-16).
+    """
+    if not isinstance(data, Mapping):
+        return None
+    packets = _entero_no_negativo(data.get("packets"))
+    total_bytes = _entero_no_negativo(data.get("bytes"))
+    puertos = _entero_no_negativo(data.get("puertos_distintos_por_ip_origen"))
+    destinos = _entero_no_negativo(data.get("destinos_distintos_por_ip_origen"))
+    tamano = _flotante_finito(data.get("tamano_medio"))
+    desv = _flotante_finito(data.get("desviacion_estandar_tiempo_entre_paquetes"))
+    intervalo = _flotante_finito(data.get("intervalo_medio_ms"))
+    regularidad = _flotante_finito(data.get("regularidad_intervalos"))
+    ratio = _flotante_finito(data.get("ratio_syn_ack"))
+    if None in (packets, total_bytes, puertos, destinos,
+                tamano, desv, intervalo, regularidad, ratio):
+        return None
+
+    raw_dir = data.get("bytes_por_direccion")
+    por_direccion: dict[str, int] | None = None
+    if raw_dir is not None:
+        if not isinstance(raw_dir, Mapping):
+            return None
+        parsed: dict[str, int] = {}
+        for k, v in raw_dir.items():
+            cantidad = _entero_no_negativo(v)
+            if not isinstance(k, str) or cantidad is None:
+                return None
+            parsed[k] = cantidad
+        por_direccion = parsed or None
+
+    assert packets is not None and total_bytes is not None
+    assert puertos is not None and destinos is not None
+    assert tamano is not None and desv is not None and intervalo is not None
+    assert regularidad is not None and ratio is not None
+    return FlowFeatures(
+        packets=packets,
+        bytes=total_bytes,
+        bytes_por_direccion=por_direccion,
+        tamano_medio=tamano,
+        desviacion_estandar_tiempo_entre_paquetes=desv,
+        intervalo_medio_ms=intervalo,
+        regularidad_intervalos=regularidad,
+        ratio_syn_ack=ratio,
+        puertos_distintos_por_ip_origen=puertos,
+        destinos_distintos_por_ip_origen=destinos,
     )

@@ -11,11 +11,18 @@ extrae características y guarda ``<out>.npz`` (árboles) y ``<out>.json``
 Con una captura real, reserva el final para medir falsos positivos (D-15):
 
     python scripts/train_baseline.py --pcap var/baseline.pcap --holdout 0.2
+
+Al reentrenar tras revisar alertas en ``/events``, incorpora los falsos
+positivos marcados (``fp``) y comprueba los reales (``tp``) (D-16):
+
+    python scripts/train_baseline.py --pcap var/baseline.pcap --holdout 0.2 \\
+        --db var/batrade.db
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import sqlite3
 import statistics
 import sys
 from pathlib import Path
@@ -26,8 +33,9 @@ from batrade.flow.features import extract  # noqa: E402
 from batrade.flow.scorer import (IsolationForestScorer,  # noqa: E402
                                  KMeansSegmenter, SegmentadoScorer,
                                  guardar_artefacto)
-from batrade.flow.training import (flows_from_pcap,  # noqa: E402
-                                   medir_holdout,
+from batrade.flow.training import (FeedbackFlujos,  # noqa: E402
+                                   feedback_from_db, flows_from_pcap,
+                                   medir_feedback, medir_holdout,
                                    motivos_linea_base_invalida,
                                    separar_holdout)
 
@@ -80,14 +88,31 @@ def main(argv: list[str] | None = None) -> int:
                              "falsos positivos (p. ej. 0.2). El modelo guardado se "
                              "entrena sólo con el resto: es exactamente el que se midió")
     parser.add_argument("--threshold", type=_umbral, default=0.95,
-                        help="umbral con el que se mide el holdout; pon el de "
-                             "flow.anomaly_threshold (default 0.95)")
+                        help="umbral con el que se mide el holdout y el feedback; "
+                             "pon el de flow.anomaly_threshold (default 0.95)")
+    parser.add_argument("--db", default=None,
+                        help="base SQLite de Batrade para incorporar los eventos "
+                             "flow_anomaly marcados como falso positivo (fp) al "
+                             "entrenamiento y verificar los reales (tp) (D-16)")
     args = parser.parse_args(argv)
 
     pcap = Path(args.pcap)
     if not pcap.is_file():
         print(f"no existe el pcap: {pcap}", file=sys.stderr)
         return 2
+
+    feedback: FeedbackFlujos | None = None
+    db_path: Path | None = None
+    if args.db is not None:
+        db_path = Path(args.db)
+        if not db_path.is_file():
+            print(f"no existe la base de datos: {db_path}", file=sys.stderr)
+            return 2
+        try:
+            feedback = feedback_from_db(db_path)
+        except sqlite3.Error as exc:
+            print(f"no se pudo leer el feedback de {db_path}: {exc}", file=sys.stderr)
+            return 1
 
     flujos = flows_from_pcap(pcap, args.window_s)
     if not flujos:
@@ -101,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
             print("la captura es demasiado corta para separar un holdout",
                   file=sys.stderr)
             return 1
-    features = [extract(f) for f in flujos]
+    features_pcap = [extract(f) for f in flujos]
+    features = features_pcap + (feedback.fp if feedback is not None else [])
 
     huella = hashlib.sha256(pcap.read_bytes()).hexdigest()[:16]
     try:
@@ -124,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     medida = medir_holdout(modelo, reservados, args.threshold) if reservados else None
+    medida_fb = (medir_feedback(modelo, feedback, args.threshold)
+                 if feedback is not None else None)
 
     salida = Path(args.out)
     salida.parent.mkdir(parents=True, exist_ok=True)
@@ -131,18 +159,22 @@ def main(argv: list[str] | None = None) -> int:
     ruta_json = Path(str(salida) + ".json")
     meta_holdout = None if medida is None else {
         "fraccion": args.holdout, **medida.to_meta()}
+    meta_feedback = None if medida_fb is None else medida_fb.to_meta()
     if isinstance(modelo, SegmentadoScorer):
         global_if, segmentador = modelo.global_scorer, modelo.segmenter
         guardar_artefacto(ruta_npz, ruta_json, global_if, segmenter=segmentador,
-                          segmentado=modelo.por_segmento, holdout=meta_holdout)
+                          segmentado=modelo.por_segmento, holdout=meta_holdout,
+                          feedback=meta_feedback)
     else:
         global_if, segmentador = modelo, modelo.segmenter
         guardar_artefacto(ruta_npz, ruta_json, modelo, segmenter=segmentador,
-                          holdout=meta_holdout)
+                          holdout=meta_holdout, feedback=meta_feedback)
 
     mediana = statistics.median(modelo.score(f) for f in features)
     print(f"pcap            : {pcap}  (sha256 {huella})")
-    print(f"flujos          : {len(features)} de entrenamiento"
+    desglose_fp = (f" ({len(features_pcap)} pcap + {len(feedback.fp)} fp del panel)"
+                   if feedback is not None and feedback.fp else "")
+    print(f"flujos          : {len(features)} de entrenamiento{desglose_fp}"
           + (f" · {len(reservados)} de holdout" if reservados else ""))
     print(f"árboles         : {global_if.n_estimators} · muestras "
           f"{global_if.max_samples} · semilla {args.seed}")
@@ -168,6 +200,24 @@ def main(argv: list[str] | None = None) -> int:
         ritmo = "" if por_dia is None else f" · ~{por_dia:.1f} avisos/día sin deduplicar"
         print(f"  sobre {medida.umbral:.2f}    : {medida.sobre_umbral} "
               f"({medida.tasa:.2%}){ritmo}")
+    if medida_fb is not None:
+        print(f"feedback panel  : {db_path}")
+        extra_fp = []
+        if medida_fb.descartados:
+            extra_fp.append(f"{medida_fb.descartados} descartados sin features válidas")
+        if medida_fb.fp_sobre_umbral:
+            extra_fp.append(f"{medida_fb.fp_sobre_umbral} siguen > {medida_fb.umbral:.2f}")
+        sufijo_fp = f" ({'; '.join(extra_fp)})" if extra_fp else ""
+        print(f"  fp añadidos   : {medida_fb.fp_incorporados}{sufijo_fp}")
+        if medida_fb.tp_evaluados:
+            print(f"  tp comprobados: {medida_fb.tp_detectados}/{medida_fb.tp_evaluados} "
+                  f"sobre {medida_fb.umbral:.2f}")
+            if medida_fb.tp_perdidos:
+                print(f"  AVISO         : {medida_fb.tp_perdidos} alerta(s) marcada(s) "
+                      f"como real (tp) quedan bajo {medida_fb.umbral:.2f}; revisa si "
+                      "algún fp extremo ensanchó demasiado la línea base")
+        else:
+            print("  tp comprobados: ninguno marcado")
     motivos = motivos_linea_base_invalida(len(features), medida)
     print(f"línea base D-15 : {'NO válida' if motivos else 'válida'}")
     for motivo in motivos:

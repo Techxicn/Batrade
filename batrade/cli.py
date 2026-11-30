@@ -102,6 +102,13 @@ def _parser() -> argparse.ArgumentParser:
     ex.add_argument("--what", choices=["devices", "events", "ports"], default="devices")
     ex.add_argument("--format", choices=["csv", "json"], default="csv")
     ex.add_argument("--out", default=None, help="archivo de salida (por defecto stdout)")
+
+    stats_p = sub.add_parser("stats", parents=[common],
+                             help="precisión y tasa de falsos positivos por tipo de alerta")
+    stats_p.add_argument("--days", type=int, default=None,
+                         help="limitar a los últimos N días")
+    stats_p.add_argument("--json", action="store_true", dest="as_json",
+                         help="salida en formato JSON")
     return p
 
 
@@ -142,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     handler = {"doctor": cmd_doctor, "init": cmd_init, "sensor": cmd_sensor,
                "dashboard": cmd_dashboard, "demo": cmd_demo,
                "approve-baseline": cmd_approve, "export": cmd_export,
+               "stats": cmd_stats,
                "interfaces": cmd_interfaces, "ifaces": cmd_interfaces,
                "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart,
                "reset-db": cmd_reset_db,
@@ -771,6 +779,92 @@ def cmd_export(cfg: Config, args) -> int:
         print(f"Exportadas {len(rows)} filas a {args.out}")
     else:
         print(payload)
+    return 0
+
+
+def cmd_stats(cfg: Config, args) -> int:
+    """Resumen de marcas ``tp``/``fp`` por tipo de alerta y estado del feedback ML."""
+    from batrade.flow.training import DIA_MS, feedback_from_conn
+
+    days = getattr(args, "days", None)
+    if days is not None and days <= 0:
+        print("--days debe ser un entero positivo", file=sys.stderr)
+        return 2
+    as_json = bool(getattr(args, "as_json", False))
+
+    if not cfg.paths.db.exists():
+        if as_json:
+            print(json.dumps({
+                "days": days,
+                "totales": {"total": 0, "tp": 0, "fp": 0, "sin_evaluar": 0,
+                            "evaluados": 0, "tasa_fp": None},
+                "por_tipo": [],
+                "flow_feedback": {"fp_listos": 0, "tp_listos": 0, "descartados": 0},
+            }, ensure_ascii=False, indent=2))
+        else:
+            print(f"No hay base de datos en {cfg.paths.db}; todavía no hay alertas.")
+        return 0
+
+    since = None if days is None else store_now() - int(days) * DIA_MS
+    conn = db.connect(cfg.paths.db, readonly=True)
+    try:
+        rows = store.disposition_stats(conn, since=since)
+        fb = feedback_from_conn(conn)
+    finally:
+        conn.close()
+
+    total = sum(r["total"] for r in rows)
+    tp = sum(r["tp"] for r in rows)
+    fp = sum(r["fp"] for r in rows)
+    sin_eval = sum(r["sin_evaluar"] for r in rows)
+    evaluados = tp + fp
+    tasa_global = (fp / evaluados) if evaluados > 0 else None
+
+    if as_json:
+        print(json.dumps({
+            "days": days,
+            "totales": {
+                "total": total,
+                "tp": tp,
+                "fp": fp,
+                "sin_evaluar": sin_eval,
+                "evaluados": evaluados,
+                "tasa_fp": None if tasa_global is None else round(tasa_global, 6),
+            },
+            "por_tipo": [
+                {**r, "tasa_fp": (None if r["tasa_fp"] is None
+                                  else round(r["tasa_fp"], 6))}
+                for r in rows
+            ],
+            "flow_feedback": {
+                "fp_listos": len(fb.fp),
+                "tp_listos": len(fb.tp),
+                "descartados": fb.descartados,
+            },
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    ventana = f"últimos {days} días" if days is not None else "todo el historial"
+    print(f"Batrade {__version__} · precisión de alertas ({ventana})\n")
+    if not rows:
+        print("  Sin alertas registradas en ese periodo.")
+    else:
+        print(f"  {'TIPO':<22}{'TOTAL':>7}{'TP':>6}{'FP':>6}{'SIN EV.':>9}  {'TASA FP'}")
+        for r in rows:
+            tasa = "—" if r["tasa_fp"] is None else f"{r['tasa_fp']:.0%} ({r['fp']}/{r['evaluados']})"
+            print(f"  {r['tipo']:<22}{r['total']:>7}{r['tp']:>6}{r['fp']:>6}"
+                  f"{r['sin_evaluar']:>9}  {tasa}")
+        tasa_tot = "—" if tasa_global is None else f"{tasa_global:.0%} ({fp}/{evaluados})"
+        print("  " + "-" * 58)
+        print(f"  {'TOTAL':<22}{total:>7}{tp:>6}{fp:>6}{sin_eval:>9}  {tasa_tot}")
+
+    print("\nFeedback ML (flow_anomaly):")
+    print(f"  fp listos para reentrenar : {len(fb.fp)}")
+    print(f"  tp para comprobación      : {len(fb.tp)}")
+    if fb.descartados:
+        print(f"  descartados sin features  : {fb.descartados}")
+    if fb.fp:
+        print(f"  usa `--db {cfg.paths.db}` en scripts/train_baseline.py para incorporarlos.")
     return 0
 
 
