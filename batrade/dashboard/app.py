@@ -27,7 +27,9 @@ from flask import (Flask, Response, abort, flash, g, redirect, render_template,
                    request, session, url_for)
 
 from batrade import db, store
-from batrade.inventory import approve_baseline, review_candidates
+from batrade.device_type import DEVICE_TYPE_LABEL, DEVICE_TYPES
+from batrade.inventory import (approve_baseline, reclassify_device,
+                               review_candidates)
 from batrade.inventory import status as baseline_status
 from batrade.net import caps as caps_mod
 from batrade.net.iputil import ip_excluded, ip_in_cidr, now_ms, valid_ipv4
@@ -316,6 +318,7 @@ def create_app(cfg: Config) -> Flask:
             "learning": baseline_status(conn)["learning"],
             "trust_label": TRUST_LABEL,
             "sev_label": SEV_LABEL,
+            "device_type_label": DEVICE_TYPE_LABEL,
         }
 
     @app.template_filter("ts")
@@ -386,10 +389,12 @@ def create_app(cfg: Config) -> Flask:
     def devices():  # noqa: ANN202
         conn = get_db()
         estado = request.args.get("estado") or None
+        raw_tipo = request.args.get("tipo") or None
+        tipo = raw_tipo if raw_tipo in DEVICE_TYPES else None
         search = request.args.get("q") or None
         only_online = request.args.get("online") == "1"
         limite = max(1, int(DEVICES_LIMIT))
-        rows = store.list_devices(conn, estado=estado, search=search,
+        rows = store.list_devices(conn, estado=estado, tipo=tipo, search=search,
                                   only_online=only_online, limit=limite + 1)
         truncated = len(rows) > limite
         if truncated:
@@ -397,8 +402,8 @@ def create_app(cfg: Config) -> Flask:
         counts = store.count_devices(conn)
         return render_template("devices.html", devices=rows, counts=counts,
                                truncated=truncated, limit=limite,
-                               filtro={"estado": estado or "", "q": search or "",
-                                       "online": only_online})
+                               filtro={"estado": estado or "", "tipo": tipo or "",
+                                       "q": search or "", "online": only_online})
 
     @app.route("/devices/<int:device_id>")
     def device_detail(device_id: int):  # noqa: ANN202
@@ -425,10 +430,25 @@ def create_app(cfg: Config) -> Flask:
             abort(404)
         estado = request.form.get("estado") or None
         alias = request.form.get("alias")
+        tipo = request.form.get("tipo") or None
         try:
             changed = store.set_device_state(
                 conn, device_id, estado=estado if estado in TRUST_LABEL else None,
                 alias=alias if alias is not None else None)
+            if tipo == "auto":
+                era_manual = device["tipo_origen"] == "manual"
+                prev_tipo = device["tipo_dispositivo"]
+                clasif = reclassify_device(
+                    conn, device_id,
+                    gateway_ip=cfg.network.gateway_ip, force=True,
+                )
+                if era_manual or (clasif is not None and clasif.tipo != prev_tipo):
+                    changed = True
+            elif tipo in DEVICE_TYPES:
+                changed = store.set_device_type(
+                    conn, device_id, tipo, origen="manual",
+                    motivo="fijado por el operador",
+                ) or changed
         except ValueError as exc:
             flash(str(exc), "error")
             return redirect(url_for("device_detail", device_id=device_id))

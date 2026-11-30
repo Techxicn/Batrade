@@ -16,6 +16,12 @@
       <option value="{{ key }}" {% if filtro.estado == key %}selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select>
+    <select name="tipo">
+      <option value="">Todos los tipos</option>
+      {% for key, label in device_type_label.items() %}
+      <option value="{{ key }}" {% if filtro.tipo == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
     <label class="check"><input type="checkbox" name="online" value="1"
       {% if filtro.online %}checked{% endif %}> solo en línea</label>
     <button class="btn" type="submit">Filtrar</button>
@@ -32,7 +38,7 @@
   <div class="table-wrap">
   <table class="table">
     <thead>
-      <tr><th>Estado</th><th>Dispositivo</th><th>IP actual</th><th>MAC</th>
+      <tr><th>Estado</th><th>Dispositivo</th><th>Tipo</th><th>IP actual</th><th>MAC</th>
           <th>Fabricante</th><th>Última vez</th><th></th></tr>
     </thead>
     <tbody>
@@ -43,6 +49,11 @@
           <a href="{{ url_for('device_detail', device_id=d['id']) }}">
             {{ d["alias"] or d["hostname"] or "Equipo sin nombre" }}</a>
           {% if d["mac_aleatoria"] %}<span class="tag" title="MAC de administración local">MAC local</span>{% endif %}
+        </td>
+        <td title="{{ d['tipo_motivo'] or '' }}">
+          {% set t = d["tipo_dispositivo"] or "desconocido" %}
+          <span class="{{ 'muted' if t == 'desconocido' }}">{{ device_type_label.get(t, t) }}</span>
+          {% if d["tipo_origen"] == "manual" %}<span class="tag">manual</span>{% endif %}
         </td>
         <td class="mono">{{ d["ip_actual"] or "—" }}</td>
         <td class="mono">{{ d["mac"] }}</td>
