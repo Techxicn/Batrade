@@ -362,6 +362,7 @@ Commands:
   reset-db          Wipe data and scan artifacts (root only, sensor stopped)
   export            Export devices, events, or ports as CSV or JSON
   stats             Show per-rule TP/FP counts, false-positive rates, and ML feedback readiness
+  explain           Explain an alert on demand with any LLM via API key (D-19)
 
 Global options:
   --config FILE     Path to config.yaml (default: config.yaml)
@@ -666,7 +667,8 @@ batrade/           Python package
   daemon.py        Background start/stop/status; systemd guard
   sensor.py        Monitoring daemon (multi-threaded)
   inventory.py     Device tracking and trust management
-  device_type.py   Explainable device-type classification (D-17)
+  device_type.py   Explainable device-type classification (D-17) and port policies (D-18)
+  llm.py           On-demand alert explanation with OpenAI-compatible/Anthropic/Gemini/Ollama APIs (D-19)
   notify.py        Alert dispatch with retry and deduplication
   db.py            Schema, versioned migrations, backups and connections
   store.py         Data access layer (all SQL)

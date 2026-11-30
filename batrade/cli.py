@@ -109,6 +109,20 @@ def _parser() -> argparse.ArgumentParser:
                          help="limitar a los últimos N días")
     stats_p.add_argument("--json", action="store_true", dest="as_json",
                          help="salida en formato JSON")
+
+    exp_p = sub.add_parser("explain", parents=[common],
+                           help="explica una alerta con cualquier LLM vía API key (D-19)")
+    exp_p.add_argument("event_id", type=int, help="id del evento en la tabla events")
+    exp_p.add_argument("--provider", choices=["openai", "anthropic", "gemini", "ollama"],
+                       default=None, help="API de proveedor (openai sirve para OpenRouter, Groq, DeepSeek...)")
+    exp_p.add_argument("--model", default=None, help="nombre exacto del modelo")
+    exp_p.add_argument("--endpoint", default=None, help="URL base de la API (opcional)")
+    exp_p.add_argument("--api-key-env", default=None,
+                       help="variable de entorno/.env con la API key (default llm.api_key_env)")
+    exp_p.add_argument("--dry-run", action="store_true",
+                       help="muestra el contexto saneado y el prompt sin llamar al LLM")
+    exp_p.add_argument("--json", action="store_true", dest="as_json",
+                       help="salida en formato JSON")
     return p
 
 
@@ -149,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     handler = {"doctor": cmd_doctor, "init": cmd_init, "sensor": cmd_sensor,
                "dashboard": cmd_dashboard, "demo": cmd_demo,
                "approve-baseline": cmd_approve, "export": cmd_export,
-               "stats": cmd_stats,
+               "stats": cmd_stats, "explain": cmd_explain,
                "interfaces": cmd_interfaces, "ifaces": cmd_interfaces,
                "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart,
                "reset-db": cmd_reset_db,
@@ -865,6 +879,64 @@ def cmd_stats(cfg: Config, args) -> int:
         print(f"  descartados sin features  : {fb.descartados}")
     if fb.fp:
         print(f"  usa `--db {cfg.paths.db}` en scripts/train_baseline.py para incorporarlos.")
+    return 0
+
+
+def cmd_explain(cfg: Config, args) -> int:
+    """Explica una alerta concreta con el LLM elegido (D-19)."""
+    from batrade.llm import LlmError, build_event_context, build_prompt, explain_event
+
+    if not cfg.paths.db.exists():
+        print(f"No existe la base de datos: {cfg.paths.db}", file=sys.stderr)
+        return 1
+
+    api_key = None
+    if getattr(args, "api_key_env", None):
+        env_name = str(args.api_key_env).strip()
+        api_key = os.environ.get(env_name) or cfg.secrets.get(env_name) or None
+
+    conn = db.connect(cfg.paths.db, readonly=True)
+    try:
+        if args.dry_run:
+            ctx = build_event_context(conn, args.event_id)
+            if ctx is None:
+                print(f"No existe el evento #{args.event_id}", file=sys.stderr)
+                return 1
+            sys_p, usr_p = build_prompt(ctx, secretos=secretos_conocidos(cfg.secrets))
+            if args.as_json:
+                print(json.dumps({
+                    "event_id": args.event_id,
+                    "dry_run": True,
+                    "contexto": ctx,
+                    "system": sys_p,
+                    "user": usr_p,
+                }, ensure_ascii=False, indent=2))
+            else:
+                print(f"Evento #{args.event_id} (dry-run · no se llama al LLM)\n")
+                print(usr_p)
+            return 0
+        try:
+            res = explain_event(
+                conn, args.event_id, cfg,
+                provider=getattr(args, "provider", None),
+                model=getattr(args, "model", None),
+                endpoint=getattr(args, "endpoint", None),
+                api_key=api_key,
+            )
+        except LookupError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        except LlmError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+    finally:
+        conn.close()
+
+    if args.as_json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"Evento #{res['event_id']}  ·  {res['provider']}/{res['model']}\n")
+        print(res["explicacion"])
     return 0
 
 

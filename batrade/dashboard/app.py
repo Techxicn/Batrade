@@ -487,6 +487,70 @@ def create_app(cfg: Config) -> Flask:
         return redirect(_safe_redirect(request.referrer, url_for("events"),
                                        allow_same_origin=True))
 
+    @app.route("/events/<int:event_id>/explicar", methods=["GET", "POST"])
+    def event_explain(event_id: int):  # noqa: ANN202
+        """Explica una alerta bajo demanda con cualquier LLM vía API key (D-19).
+
+        Nunca escribe en SQLite ni guarda la API key en cookies de sesión. Si el
+        operador marca ``save_key``, guarda la clave en ``.env`` (permisos 600).
+        """
+        from batrade.config import LLM_PROVIDERS, save_dotenv_secret
+        from batrade.llm import (LLM_PRESETS, LlmError, build_event_context,
+                                 explain_event, resolve_endpoint)
+
+        conn = get_db()
+        event = store.get_event(conn, event_id)
+        if event is None:
+            abort(404)
+        contexto = build_event_context(conn, event_id)
+
+        form_state = {
+            "provider": cfg.llm.provider,
+            "model": cfg.llm.model,
+            "endpoint": cfg.llm.endpoint or resolve_endpoint(cfg.llm.provider, ""),
+        }
+        resultado = None
+        if request.method == "POST":
+            provider = (request.form.get("provider") or cfg.llm.provider).strip().lower()
+            model = (request.form.get("model") or "").strip()
+            endpoint = (request.form.get("endpoint") or "").strip()
+            api_key_in = (request.form.get("api_key") or "").strip()
+            save_key = request.form.get("save_key") == "1"
+            form_state = {
+                "provider": provider if provider in LLM_PROVIDERS else cfg.llm.provider,
+                "model": model or cfg.llm.model,
+                "endpoint": endpoint,
+            }
+            if save_key and api_key_in:
+                try:
+                    save_dotenv_secret(cfg.root, cfg.llm.api_key_env, api_key_in)
+                    cfg.llm.api_key = api_key_in
+                    cfg.secrets[cfg.llm.api_key_env] = api_key_in
+                    flash(f"API key guardada en .env ({cfg.llm.api_key_env}, permisos 600)", "ok")
+                except (OSError, ValueError) as exc:
+                    flash(f"No se pudo guardar la API key en .env: {exc}", "error")
+            try:
+                resultado = explain_event(
+                    conn, event_id, cfg,
+                    provider=form_state["provider"],
+                    model=form_state["model"],
+                    endpoint=endpoint,
+                    api_key=api_key_in or None,
+                )
+            except LlmError as exc:
+                flash(str(exc), "error")
+
+        return render_template(
+            "explain.html",
+            event=event,
+            contexto=contexto,
+            resultado=resultado,
+            form_state=form_state,
+            presets=LLM_PRESETS,
+            providers=LLM_PROVIDERS,
+            has_saved_key=bool(cfg.llm.api_key),
+        )
+
     # ---------------------------------------------------- panel en vivo (JSON)
     @app.route("/api/live")
     def api_live() -> Response:
