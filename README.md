@@ -43,6 +43,7 @@ bash install.sh                  # environment check + database (system Python)
 bash install.sh --venv --link    # recommended for development: .venv + `batrade` in ~/.local/bin
 bash install.sh --install-deps   # also installs nmap/arp-scan/iproute2 with the detected manager
 bash install.sh --systemd        # installs the systemd units (root required)
+bash install.sh --venv --ml      # also installs numpy, needed by the flow engine
 ```
 
 The repository installer:
@@ -61,6 +62,7 @@ The repository installer:
 sudo bash install.sh --system                          # install to /opt/batrade
 sudo bash install.sh --system --install-deps --start   # + system packages, then start sensor and panel
 sudo bash install.sh --system --prefix /srv/batrade --dry-run   # show the plan, change nothing
+sudo bash install.sh --system --ml                     # also installs numpy (flow engine)
 bash install.sh --proxy                                # print the TLS reverse-proxy recipe, install nothing
 sudo bash install.sh --uninstall                       # remove code and command, keep var/, .env, config.yaml
 sudo bash install.sh --uninstall --purge --yes         # also delete data and configuration
@@ -72,6 +74,7 @@ sudo bash install.sh --uninstall --purge --yes         # also delete data and co
 - `--proxy` needs no root and installs nothing: it prints the Caddy/Nginx recipe, the `openssl rand -hex 32` line for `DASHBOARD_TOKEN` and the reminder that the Flask stays on `127.0.0.1:8000`.
 - **Upgrades preserve state**: an existing `config.yaml`, `.env` and `var/` are reused, never overwritten.
 - `--dry-run` prints every step and changes nothing. `--start` launches sensor and dashboard at the end.
+- `--ml` also installs the `[ml]` extra (numpy) in the venv. Without numpy the flow engine starts but scores nothing, so the installer always reports whether numpy is there.
 - `--uninstall` refuses while a CLI-managed component is alive, removes the wrapper and the code, and keeps `var/`, `.env` and `config.yaml`; `--purge` deletes those too after asking you to type `BORRAR` (`--yes` skips the prompt).
 
 ### Manual installation
@@ -214,7 +217,7 @@ The sensor has five modes (`sensor.mode`: `auto`, `live`, `degraded`, `replay`, 
 The scorer is an isolation forest written against `numpy` (no scikit-learn), fed with a baseline of normal traffic:
 
 ```bash
-pip install '.[ml]'                      # numpy, optional extra
+pip install '.[ml]'                      # numpy, optional extra (or: install.sh --system --ml)
 python scripts/train_baseline.py --pcap fixtures/pcaps/baseline.pcap --out var/flow_model
 # with segmentation (default kmeans; `segmentado` scores per segment):
 python scripts/train_baseline.py --pcap fixtures/pcaps/baseline.pcap \

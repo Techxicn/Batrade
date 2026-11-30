@@ -15,6 +15,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Las tablas anchas de `/`, `/devices` y `/events` se desplazan dentro de su recuadro en pantallas estrechas.
 
 ### Añadido
+- **`install.sh --ml`**: instala el extra `[ml]` (numpy) en el venv de `--system` y de `--venv`, y sin `--venv` lo exige entre los módulos. El instalador avisa siempre que falte numpy: sin él, el motor de flujos arranca con `DummyScorer` y no emite nada, y antes eso sólo quedaba en el log del sensor.
 - Fuente **JetBrains Mono** (SIL OFL 1.1) servida desde `batrade/dashboard/static/fonts/` con su licencia y declarada en `package-data`: el panel sigue funcionando sin internet.
 - `tests/test_dashboard_theme.py`: barra de severidad, recursos locales del CSS, fuente empaquetada y servida sin sesión.
 

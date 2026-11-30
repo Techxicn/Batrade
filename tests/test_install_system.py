@@ -79,6 +79,25 @@ def test_system_dry_run_plans_everything_and_writes_nothing(tmp_path):
     assert not bin_dir.exists()
 
 
+def test_system_ml_installs_the_extra(tmp_path):
+    # Sin numpy el motor de flujos usa DummyScorer y no emite nada: --ml es lo
+    # que hace falta para usar un modelo entrenado en el sensor.
+    prefix = tmp_path / "opt" / "batrade"
+    result = _run(["--system", "--dry-run", "--ml", "--prefix", str(prefix)],
+                  bin_dir=tmp_path / "bin")
+    assert result.returncode == 0, result.stderr
+    assert f"pip install --quiet -e {prefix}[ml]" in result.stdout
+
+
+def test_system_without_ml_installs_the_plain_package(tmp_path):
+    prefix = tmp_path / "opt" / "batrade"
+    result = _run(["--system", "--dry-run", "--prefix", str(prefix)],
+                  bin_dir=tmp_path / "bin")
+    assert result.returncode == 0, result.stderr
+    assert f"pip install --quiet -e {prefix}\n" in result.stdout
+    assert "[ml]" not in result.stdout
+
+
 def test_system_requires_root(monkeypatch, tmp_path):
     if os.geteuid() == 0:
         pytest.skip("la suite corre como root: no se puede comprobar la negativa")
@@ -92,6 +111,7 @@ def test_system_help_mentions_new_modes():
     assert result.returncode == 0
     assert "--system" in result.stdout and "--uninstall" in result.stdout
     assert "--dry-run" in result.stdout and "--prefix" in result.stdout
+    assert "--ml" in result.stdout
 
 
 def test_unknown_option_is_rejected():
