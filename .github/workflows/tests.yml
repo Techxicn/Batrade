@@ -39,10 +39,36 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      # Con [ml]: sin numpy se saltan enteros los tests del Isolation Forest,
+      # del segmentador y del holdout (D-14, D-15).
+      - name: Instalar dependencias del proyecto
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,ml]"
+
+      - name: Ejecutar la suite
+        run: python -m pytest -p no:cacheprovider
+
+  pytest-sin-ml:
+    # numpy es opcional (CONTRIBUTING, invariante 7): el paquete tiene que
+    # importarse y pasar la suite sin él.
+    name: pytest sin numpy (Python 3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
       - name: Instalar dependencias del proyecto
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
+
+      - name: Comprobar que numpy no está
+        run: "! python -c 'import numpy'"
 
       - name: Ejecutar la suite
         run: python -m pytest -p no:cacheprovider
