@@ -6,9 +6,9 @@ Escrituras permitidas, deliberadamente acotadas (decisión C1 del análisis):
   - events.disposicion (marcar falso positivo, para el KPI)
 El sensor es el único que escribe eventos, puertos y cola de notificación.
 
-Rutas JSON: hay **una sola**, ``GET /api/live``, y es de sólo lectura. El panel
-la sondea desde ``static/live.js`` para refrescar contadores, tabla de alertas y
-latido sin recargar. Cualquier otra ruta sigue devolviendo HTML.
+Rutas JSON: ``GET /api/live`` (lectura) y los POST bajo demanda
+``/config/llm/test`` y ``/devices/<id>/recomendar`` (protegidos por CSRF y por
+la sesión del panel). El resto de rutas sigue devolviendo HTML.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import threading
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -27,6 +28,7 @@ from flask import (Flask, Response, abort, flash, g, redirect, render_template,
                    request, session, url_for)
 
 from batrade import db, store
+from batrade.config import LLM_PROVIDERS
 from batrade.device_type import DEVICE_TYPE_LABEL, DEVICE_TYPES
 from batrade.inventory import (approve_baseline, reclassify_device,
                                review_candidates)
@@ -34,6 +36,7 @@ from batrade.inventory import status as baseline_status
 from batrade.net import caps as caps_mod
 from batrade.net.iputil import ip_excluded, ip_in_cidr, now_ms, valid_ipv4
 from batrade.net.nmap_scan import udp_risky_ports
+from batrade.redact import redactar, secretos_conocidos
 
 if TYPE_CHECKING:  # sólo para anotaciones: `from __future__ import annotations`
     from batrade.config import Config
@@ -253,6 +256,64 @@ def create_app(cfg: Config) -> Flask:
     app.config["KG_CAPS"] = caps
     app.config["KG_MODE"] = mode
 
+    # ------------------------------------------------ API key de IA en sesión
+    # La clave NO se guarda en cookies, SQLite ni logs: queda en la memoria del
+    # proceso, asociada a un identificador aleatorio de esta sesión del panel.
+    # Un reinicio del panel la pierde; para persistir hay que usar .env.
+    _llm_keys: dict[str, dict[str, tuple[str, int]]] = {}
+    _llm_keys_lock = threading.Lock()
+    _LLM_KEY_TTL_MS = 8 * 60 * 60 * 1000
+
+    def _llm_session_id(*, create: bool = False) -> str | None:
+        sid = session.get("llm_key_id")
+        if not sid and create:
+            sid = secrets.token_urlsafe(18)
+            session["llm_key_id"] = sid
+        return str(sid) if sid else None
+
+    def _remember_llm_key(value: str, provider: str) -> bool:
+        key = str(value or "").strip()
+        if not key or any(ord(c) < 0x20 or ord(c) == 0x7F for c in key):
+            return False
+        sid = _llm_session_id(create=True)
+        if sid is None:  # pragma: no cover - create=True siempre devuelve uno
+            return False
+        with _llm_keys_lock:
+            _llm_keys.setdefault(sid, {})[str(provider).strip().lower()] = (key, now_ms())
+        return True
+
+    def _session_llm_key(provider: str) -> str | None:
+        sid = _llm_session_id()
+        if sid is None:
+            return None
+        with _llm_keys_lock:
+            por_proveedor = _llm_keys.get(sid)
+            if not por_proveedor:
+                return None
+            item = por_proveedor.get(str(provider).strip().lower())
+            if item is None:
+                return None
+            key, ts = item
+            if now_ms() - ts > _LLM_KEY_TTL_MS:
+                por_proveedor.pop(str(provider).strip().lower(), None)
+                return None
+            return key
+
+    def _llm_key_source(provider: str) -> str:
+        if _session_llm_key(provider):
+            return "sesión (memoria)"
+        if cfg.llm.api_key:
+            return f".env ({cfg.llm.api_key_env})"
+        return "ninguna"
+
+    def _llm_efectivo(conn: sqlite3.Connection):
+        from batrade.llm import effective_llm_config
+        base = effective_llm_config(conn, cfg, api_key=None)
+        key = _session_llm_key(base.provider)
+        if key:
+            return effective_llm_config(conn, cfg, api_key=key)
+        return base
+
     # ------------------------------------------------------------- conexión
     def get_db() -> sqlite3.Connection:
         if "conn" not in g:
@@ -413,6 +474,8 @@ def create_app(cfg: Config) -> Flask:
             abort(404)
         assert device is not None  # abort no retorna; ayuda al type checker
         gateway_ip = baseline_status(conn)["gateway_ip"] or cfg.network.gateway_ip
+        from batrade.llm import llm_config_ready
+        llm = _llm_efectivo(conn)
         return render_template(
             "device.html", device=device, ports=store.list_ports(conn, device_id),
             history=store.list_history(conn, device_id),
@@ -420,6 +483,7 @@ def create_app(cfg: Config) -> Flask:
             is_gateway=(device["ip_actual"] == gateway_ip),
             scans=store.list_scans_for_device(conn, device_id, limit=10),
             profiles=("quick", "standard", "vuln"),
+            llm_ready=llm_config_ready(llm),
         )
 
     @app.route("/devices/<int:device_id>", methods=["POST"])
@@ -487,10 +551,239 @@ def create_app(cfg: Config) -> Flask:
         return redirect(_safe_redirect(request.referrer, url_for("events"),
                                        allow_same_origin=True))
 
+    @app.route("/events/<int:event_id>/explicar", methods=["GET", "POST"])
+    def event_explain(event_id: int):  # noqa: ANN202
+        """Explica una alerta bajo demanda con cualquier LLM vía API key (D-19).
+
+        Nunca escribe en SQLite ni guarda la API key en cookies de sesión. Si el
+        operador marca ``save_key``, guarda la clave en ``.env`` (permisos 600).
+        """
+        from batrade.config import LLM_PROVIDERS, save_dotenv_secret
+        from batrade.llm import (LLM_PRESETS, LlmError, build_event_context,
+                                 explain_event, resolve_endpoint)
+
+        conn = get_db()
+        event = store.get_event(conn, event_id)
+        if event is None:
+            abort(404)
+        contexto = build_event_context(conn, event_id)
+
+        llm_efectivo = _llm_efectivo(conn)
+        form_state = {
+            "provider": llm_efectivo.provider,
+            "model": llm_efectivo.model,
+            "endpoint": llm_efectivo.endpoint
+                        or resolve_endpoint(llm_efectivo.provider, ""),
+        }
+        resultado = None
+        if request.method == "POST":
+            provider = (request.form.get("provider") or llm_efectivo.provider).strip().lower()
+            model = (request.form.get("model") or "").strip()
+            endpoint = (request.form.get("endpoint") or "").strip()
+            api_key_in = (request.form.get("api_key") or "").strip()
+            save_key = request.form.get("save_key") == "1"
+            form_state = {
+                "provider": provider if provider in LLM_PROVIDERS else llm_efectivo.provider,
+                "model": model or llm_efectivo.model,
+                "endpoint": endpoint,
+            }
+            if save_key and api_key_in:
+                try:
+                    save_dotenv_secret(cfg.root, cfg.llm.api_key_env, api_key_in)
+                    cfg.llm.api_key = api_key_in
+                    cfg.secrets[cfg.llm.api_key_env] = api_key_in
+                    flash(f"API key guardada en .env ({cfg.llm.api_key_env}, permisos 600)", "ok")
+                except (OSError, ValueError) as exc:
+                    flash(f"No se pudo guardar la API key en .env: {exc}", "error")
+            try:
+                resultado = explain_event(
+                    conn, event_id, cfg,
+                    provider=form_state["provider"],
+                    model=form_state["model"],
+                    endpoint=endpoint,
+                    api_key=api_key_in or llm_efectivo.api_key,
+                )
+            except LlmError as exc:
+                flash(str(exc), "error")
+
+        return render_template(
+            "explain.html",
+            event=event,
+            contexto=contexto,
+            resultado=resultado,
+            form_state=form_state,
+            presets=LLM_PRESETS,
+            providers=LLM_PROVIDERS,
+            has_saved_key=bool(llm_efectivo.api_key),
+        )
+
+    # ---------------------------------------------------- configuración de IA
+    @app.route("/config/llm")
+    def llm_config():  # noqa: ANN202
+        """Configuración visual del proveedor de IA (D-19).
+
+        La API key nunca se renderiza ni se guarda en SQLite; solo se muestra su
+        origen (sesión en memoria o ``.env``).
+        """
+        from batrade.llm import (DEFAULT_ENDPOINTS, DEFAULT_MODELS, LLM_PRESETS,
+                                 PROVIDER_LABELS, SETTING_LLM_PROVIDER,
+                                 llm_config_ready)
+        conn = get_db()
+        llm = _llm_efectivo(conn)
+        return render_template(
+            "config_llm.html",
+            llm=llm,
+            providers=[(p, PROVIDER_LABELS.get(p, p)) for p in LLM_PROVIDERS],
+            defaults=DEFAULT_MODELS,
+            endpoints=DEFAULT_ENDPOINTS,
+            presets=LLM_PRESETS,
+            key_source=_llm_key_source(llm.provider),
+            llm_ready=llm_config_ready(llm),
+            saved=db.get_meta(conn, SETTING_LLM_PROVIDER) is not None,
+        )
+
+    @app.route("/config/llm/test", methods=["POST"])
+    def llm_config_test():  # noqa: ANN202
+        """Prueba el endpoint y devuelve los modelos disponibles (JSON)."""
+        from batrade.config import validar_endpoint_llm
+        from batrade.llm import (DEFAULT_MODELS, LlmError, list_available_models,
+                                 resolve_endpoint)
+
+        provider = (request.form.get("provider") or cfg.llm.provider).strip().lower()
+        if provider not in LLM_PROVIDERS:
+            return _json_response({"ok": False, "error": "Proveedor no soportado"}, 400)
+        base_in = (request.form.get("base_url") or "").strip()
+        if provider == "openai-compatible" and not base_in:
+            return _json_response(
+                {"ok": False, "error": "Indica la Base URL del proveedor"}, 400
+            )
+        base = resolve_endpoint(provider, base_in)
+        if not base:
+            return _json_response(
+                {"ok": False, "error": "Indica la Base URL del proveedor"}, 400
+            )
+        err_url = validar_endpoint_llm(
+            base, require_https=bool(request.form.get("api_key")
+                                    or _session_llm_key(provider)
+                                    or cfg.llm.api_key)
+        )
+        if err_url:
+            return _json_response({"ok": False, "error": err_url}, 400)
+
+        key = ((request.form.get("api_key") or "").strip()
+               or _session_llm_key(provider) or cfg.llm.api_key or "")
+        fallback = list(DEFAULT_MODELS.get(provider, DEFAULT_MODELS["openai-compatible"]))
+        try:
+            modelos = list_available_models(
+                base, key, provider=provider, fallback=fallback,
+            )
+        except LlmError as exc:
+            return _json_response(
+                {"ok": False, "error": redactar(str(exc), (key,) if key else ())}, 502
+            )
+
+        origen = "default" if modelos == fallback else "api"
+        mensaje = (
+            f"{len(modelos)} modelo(s) disponibles."
+            if origen == "api"
+            else "El proveedor no expone /models o no devolvió una lista; "
+                 "escribe el nombre del modelo manualmente."
+        )
+        return _json_response({
+            "ok": True,
+            "models": modelos,
+            "source": origen,
+            "message": mensaje,
+            "provider": provider,
+            "base_url": base,
+        })
+
+    @app.route("/config/llm/save", methods=["POST"])
+    def llm_config_save():  # noqa: ANN202
+        """Guarda proveedor, endpoint y modelo; la API key queda solo en sesión."""
+        from batrade.config import validar_endpoint_llm
+        from batrade.llm import save_llm_settings
+
+        provider = (request.form.get("provider") or "").strip().lower()
+        base_in = (request.form.get("base_url") or "").strip()
+        model = (request.form.get("model") or "").strip()
+        key = (request.form.get("api_key") or "").strip()
+
+        errores: list[str] = []
+        if provider not in LLM_PROVIDERS:
+            errores.append("Proveedor de IA no soportado")
+        if provider == "openai-compatible" and not base_in:
+            errores.append("La Base URL es obligatoria para OpenAI-Compatible")
+        if not model:
+            errores.append("Indica el modelo que quieres usar")
+        base = (base_in or "").strip().rstrip("/")
+        if base:
+            err_url = validar_endpoint_llm(base, require_https=bool(key))
+            if err_url:
+                errores.append(err_url)
+        if errores:
+            for error in errores:
+                flash(error, "error")
+            return redirect(url_for("llm_config"))
+
+        if key and not _remember_llm_key(key, provider):
+            flash("La API key contiene caracteres no válidos", "error")
+            return redirect(url_for("llm_config"))
+
+        save_llm_settings(
+            get_db(), provider=provider, endpoint=base, model=model, ts=now_ms(),
+        )
+        if key:
+            flash(
+                f"Configuración de IA guardada: {provider} / {model}. "
+                f"La API key queda solo en la memoria de esta sesión; para "
+                f"persistir, añádela a .env como {cfg.llm.api_key_env} (permisos 600).",
+                "ok",
+            )
+        elif provider == "ollama":
+            flash(
+                f"Configuración de IA guardada: {provider} / {model}. "
+                "Ollama no requiere API key.",
+                "ok",
+            )
+        else:
+            flash(
+                f"Configuración de IA guardada: {provider} / {model}. "
+                f"No hay API key en esta sesión; añádela a .env como "
+                f"{cfg.llm.api_key_env} (permisos 600).",
+                "warn",
+            )
+        return redirect(url_for("llm_config"))
+
+    @app.route("/devices/<int:device_id>/recomendar", methods=["POST"])
+    def device_recommend(device_id: int):  # noqa: ANN202
+        """Genera recomendaciones para un dispositivo con el LLM configurado."""
+        from batrade.llm import LlmError, llm_config_ready, recommend_device
+
+        conn = get_db()
+        if store.get_device(conn, device_id) is None:
+            abort(404)
+        llm = _llm_efectivo(conn)
+        if not llm_config_ready(llm):
+            return _json_response(
+                {"ok": False, "error": "Configure la IA en ajustes"}, 409
+            )
+        try:
+            resultado = recommend_device(
+                conn, device_id, llm,
+                secretos=secretos_conocidos(cfg.secrets),
+            )
+        except LlmError as exc:
+            return _json_response(
+                {"ok": False, "error": redactar(
+                    str(exc), (llm.api_key,) if llm.api_key else ())}, 502
+            )
+        return _json_response({"ok": True, **resultado})
+
     # ---------------------------------------------------- panel en vivo (JSON)
     @app.route("/api/live")
     def api_live() -> Response:
-        """Única ruta JSON del panel; sólo lectura (GET).
+        """Ruta JSON de lectura del panel; sólo GET.
 
         ``?after=<id>`` entrega los eventos warn/crit posteriores al cursor, en
         orden ascendente y con tope de 50. Sin ``after`` sólo se devuelven el

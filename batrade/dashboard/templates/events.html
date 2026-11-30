@@ -57,6 +57,7 @@
               <small class="muted">clave: {{ e["clave_dedupe"] }} ·
                 notificado: {{ "sí" if e["notificado"] else "no" }} ·
                 primera vez: {{ e["first_ts"]|ts }}</small>
+              <a class="btn tiny ghost" href="{{ url_for('event_explain', event_id=e['id']) }}">Explicar con IA</a>
             </div>
           </details>
         </td>

@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% block title %}Configuración de IA{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <a class="back" href="{{ url_for('index') }}">← Panel</a>
+    <h1>Configuración de IA</h1>
+    <p class="muted mono">proveedor · endpoint · modelo · clave</p>
+  </div>
+  <span class="chip {{ 'ok' if llm_ready else 'warn' }} big">
+    {{ 'IA lista' if llm_ready else 'IA sin configurar' }}
+  </span>
+</div>
+
+<div class="columns">
+  <section class="card grow">
+    <header class="card-head">
+      <h2>Proveedor de IA</h2>
+      <span class="muted">solo se consulta cuando lo pides</span>
+    </header>
+
+    <form id="llm-config-form" method="post"
+          action="{{ url_for('llm_config_save') }}"
+          data-test-url="{{ url_for('llm_config_test') }}"
+          autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+
+      <label>Preset rápido
+        <select id="llm-preset">
+          <option value="">— elegir proveedor conocido —</option>
+          {% for p in presets %}
+          <option value="{{ p['id'] }}"
+                  data-provider="{{ p['provider'] }}"
+                  data-endpoint="{{ p['endpoint'] }}"
+                  data-model="{{ p['model'] }}">{{ p["label"] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>Proveedor
+        <select name="provider" id="llm-provider">
+          {% for key, label in providers %}
+          <option value="{{ key }}"
+                  data-default-endpoint="{{ endpoints.get(key, '') }}"
+                  data-default-model="{{ defaults.get(key, ('',))[0] }}"
+                  {% if llm.provider == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>Base URL
+        <input type="url" name="base_url" id="llm-base-url"
+               value="{{ llm.endpoint }}"
+               placeholder="https://api.deepseek.com/v1"
+               spellcheck="false">
+      </label>
+      <p class="field-help">
+        DeepSeek: <code>https://api.deepseek.com/v1</code> ·
+        GLM: <code>https://open.bigmodel.cn/api/paas/v4</code><br>
+        Ollama nativo: <code>http://127.0.0.1:11434</code> ·
+        Ollama como OpenAI-Compatible: <code>http://127.0.0.1:11434/v1</code><br>
+        Vacío = endpoint oficial (obligatorio en OpenAI-Compatible).
+      </p>
+
+      <label>API key
+        <input type="password" name="api_key" id="llm-api-key"
+               autocomplete="new-password"
+               placeholder="{% if key_source == 'ninguna' %}sk-... / AIza... / sk-ant-...{% else %}ya configurada en {{ key_source }} (déjalo vacío para conservarla){% endif %}">
+      </label>
+      <p class="field-help">
+        La API key <strong>no se guarda en SQLite</strong>. Se mantiene solo en la
+        memoria de esta sesión del panel; para persistir, añádela a
+        <code>.env</code> como <code>{{ cfg.llm.api_key_env }}</code> con permisos
+        <code>600</code>. Un reinicio del panel olvida la clave temporal.
+      </p>
+
+      <div class="model-row">
+        <label>Modelo
+          <input type="text" name="model" id="llm-model"
+                 value="{{ llm.model }}" placeholder="deepseek-chat" required
+                 spellcheck="false">
+        </label>
+        <label>Modelos detectados
+          <select id="llm-model-select">
+            <option value="">— prueba la conexión —</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="form-actions">
+        <button class="btn" type="button" id="llm-test">Probar conexión y buscar modelos</button>
+        <button class="btn" type="submit" id="llm-save">Guardar configuración</button>
+      </div>
+      <p class="form-status" id="llm-status" role="status" aria-live="polite">
+        {% if saved %}Configuración guardada en la base del panel.{% else %}Sin configuración guardada todavía.{% endif %}
+      </p>
+    </form>
+  </section>
+
+  <aside class="card side">
+    <header class="card-head"><h2>Estado actual</h2></header>
+    <dl class="kv">
+      <dt>Proveedor</dt><dd>{{ llm.provider }}</dd>
+      <dt>Endpoint</dt><dd class="mono small">
+        {% if llm.endpoint %}{{ llm.endpoint }}{% else %}(oficial del proveedor){% endif %}
+      </dd>
+      <dt>Modelo</dt><dd>{{ llm.model or "—" }}</dd>
+      <dt>API key</dt><dd>{{ key_source }}</dd>
+      <dt>Persistencia</dt><dd>{{ "guardada" if saved else "solo config.yaml" }}</dd>
+    </dl>
+
+    <hr>
+    <p class="muted small">
+      Los cambios se aplican al panel sin reiniciar. La clave pegada aquí vive
+      únicamente en la memoria del proceso; si el panel se reinicia, vuelve a
+      pedirla o cárgala desde <code>.env</code>.
+    </p>
+    <p class="muted small">
+      Pega la clave solo desde <code>localhost</code> o un túnel SSH: el panel no
+      sirve TLS por sí mismo. Para acceso remoto, usa el túnel o un proxy con
+      HTTPS (ver README).
+    </p>
+    <p class="muted small">
+      El botón «solicitar recomendaciones» de cada dispositivo usa esta
+      configuración. Si falta proveedor, modelo o clave, permanece deshabilitado
+      con el aviso «Configure la IA en ajustes».
+    </p>
+    <p class="muted small">
+      <a href="{{ url_for('devices') }}">Ir a dispositivos →</a>
+    </p>
+  </aside>
+</div>
+
+<noscript>
+  <p class="empty">
+    Sin JavaScript puedes guardar la configuración escribiendo el modelo a mano;
+    «Probar conexión» y el desplegable de modelos necesitan JavaScript.
+  </p>
+</noscript>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='llm_config.js') }}" defer></script>
+{% endblock %}

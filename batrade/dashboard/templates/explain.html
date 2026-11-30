@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Explicar · Alerta #{{ event["id"] }}{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <a class="back" href="{{ url_for('events') }}">← Alertas</a>
+    <h1>Explicar alerta #{{ event["id"] }} con IA</h1>
+    <p class="muted mono">{{ event["tipo"] }} · {{ sev_label[event["severidad"]] }} ·
+      {{ event["ip_origen"] or "sin IP" }}</p>
+  </div>
+  <span class="chip {{ event['severidad'] }} big">{{ sev_label[event["severidad"]] }}</span>
+</div>
+
+<div class="columns">
+  <section class="card grow">
+    <header class="card-head">
+      <h2>Análisis</h2>
+      {% if resultado %}
+      <span class="muted">{{ resultado["provider"] }}/{{ resultado["model"] }} · orientativo, verificar siempre</span>
+      {% else %}
+      <span class="muted">bajo demanda · nada sale de Batrade hasta que pulses el botón</span>
+      {% endif %}
+    </header>
+    {% if resultado %}
+    <pre style="white-space: pre-wrap;">{{ resultado["explicacion"] }}</pre>
+    {% else %}
+    <p class="empty">Elige el proveedor y modelo, pega tu API key (si aún no está en <code>.env</code>) y pulsa «Generar explicación».</p>
+    {% endif %}
+
+    <hr>
+    <details>
+      <summary>Ver datos saneados que se enviarán al modelo (JSON)</summary>
+      <pre class="small">{{ contexto|tojson(indent=2) }}</pre>
+    </details>
+  </section>
+
+  <aside class="card side">
+    <header class="card-head"><h2>Modelo y API key</h2></header>
+    <form method="post" action="{{ url_for('event_explain', event_id=event['id']) }}" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+
+      <label>Preset rápido
+        <select id="llm-preset">
+          <option value="">— elegir proveedor —</option>
+          {% for p in presets %}
+          <option value="{{ p['id'] }}" data-provider="{{ p['provider'] }}"
+                  data-endpoint="{{ p['endpoint'] }}" data-model="{{ p['model'] }}">{{ p["label"] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>Formato de API
+        <select name="provider" id="llm-provider">
+          {% for prov in providers %}
+          <option value="{{ prov }}" {% if form_state.provider == prov %}selected{% endif %}>{{ prov }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>Modelo
+        <input type="text" name="model" id="llm-model" required
+               value="{{ form_state.model }}" placeholder="gpt-4o-mini, claude-sonnet-4-5, gemini-2.5-flash...">
+      </label>
+
+      <label>Endpoint base <span class="muted small">(vacío = oficial)</span>
+        <input type="url" name="endpoint" id="llm-endpoint"
+               value="{{ form_state.endpoint }}" placeholder="https://api.openai.com/v1">
+      </label>
+
+      <label>API key
+        <input type="password" name="api_key" autocomplete="new-password"
+               placeholder="{% if has_saved_key %}ya configurada en .env ({{ cfg.llm.api_key_env }}){% else %}sk-... / AIza... / sk-ant-...{% endif %}">
+      </label>
+
+      <label class="check">
+        <input type="checkbox" name="save_key" value="1">
+        <span>Guardar API key en <code>.env</code> (<code>{{ cfg.llm.api_key_env }}</code>, permisos 600)</span>
+      </label>
+
+      <button class="btn" type="submit">Generar explicación</button>
+    </form>
+  </aside>
+</div>
+
+<script>
+(function () {
+  var preset = document.getElementById("llm-preset");
+  if (!preset) return;
+  preset.addEventListener("change", function () {
+    var opt = preset.options[preset.selectedIndex];
+    if (!opt || !opt.value) return;
+    var prov = document.getElementById("llm-provider");
+    var ep = document.getElementById("llm-endpoint");
+    var mod = document.getElementById("llm-model");
+    if (prov && opt.dataset.provider) prov.value = opt.dataset.provider;
+    if (ep) ep.value = opt.dataset.endpoint || "";
+    if (mod && opt.dataset.model) mod.value = opt.dataset.model;
+  });
+})();
+</script>
+
+{% endblock %}

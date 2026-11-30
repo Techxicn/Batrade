@@ -102,6 +102,26 @@ flow:
   #   segmentado-> un IF por segmento; un segmento pequeño cae al IF global.
   segmenter: kmeans
 
+llm:
+  # Explicador y recomendaciones bajo demanda con cualquier LLM (D-19).
+  # Nunca llama a ningún servicio automáticamente: sólo cuando lo pides desde
+  # /config/llm, /events o `batrade explain`. La API key va en .env (nunca aquí)
+  # o se pega al vuelo en el panel y queda solo en memoria durante la sesión.
+  # Proveedor de API:
+  #   openai            -> OpenAI oficial
+  #   openai-compatible -> DeepSeek, GLM, OpenRouter, Groq, Mistral, xAI, etc.
+  #   anthropic         -> Claude (Anthropic Messages API)
+  #   gemini            -> Google Gemini API
+  #   ollama            -> API nativa de Ollama
+  provider: openai
+  # Vacío = endpoint oficial del proveedor. Para openai-compatible es
+  # obligatorio (p. ej. https://api.deepseek.com/v1).
+  endpoint: ""
+  model: gpt-4o-mini
+  api_key_env: LLM_API_KEY
+  timeout_s: 20
+  max_chars: 1600
+
 notify:
   # Canales activos. 'local' escribe en var/alerts.log y siempre está disponible.
   channels:

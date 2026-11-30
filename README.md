@@ -362,6 +362,7 @@ Commands:
   reset-db          Wipe data and scan artifacts (root only, sensor stopped)
   export            Export devices, events, or ports as CSV or JSON
   stats             Show per-rule TP/FP counts, false-positive rates, and ML feedback readiness
+  explain           Explain an alert on demand with any LLM via API key (D-19)
 
 Global options:
   --config FILE     Path to config.yaml (default: config.yaml)
@@ -388,11 +389,83 @@ chmod 600 .env
 
 Every alert answers *what happened / why it matters / what to do*, plus event, time, source/destination and accumulated repetitions. A failed delivery never loses the event: it stays queued with backoff and visible in the panel.
 
+## AI configuration and on-demand recommendations
+
+The gear icon in the top bar opens `/config/llm`, a single SSR screen for the AI
+provider. It supports OpenAI, Anthropic, Gemini, Ollama and a generic
+**OpenAI-compatible** option for DeepSeek, GLM, OpenRouter, Groq, Mistral, xAI,
+Together, LM Studio or any endpoint that implements `GET /models` and
+`POST /chat/completions`. The generic option requires a base URL such as
+`https://api.deepseek.com/v1`.
+
+**Settings screen.** One screen, one save button:
+
+| Control | What it does |
+|---|---|
+| **Preset** | Fills provider, base URL and model for a known service (DeepSeek, GLM, Together, OpenRouter, Groq, Mistral, xAI, Ollama). |
+| **Provider** | `openai`, `anthropic`, `gemini`, `ollama` or `openai-compatible`. |
+| **Base URL** | Provider endpoint. Empty uses the provider's official endpoint; **required** for `openai-compatible`. |
+| **API key** | Password field, write-only. It is never rendered back, not even masked. |
+| **Test connection and find models** | Calls the provider's list endpoint and fills the model selector; non-chat ids are filtered. |
+| **Model** | Text field plus a selector populated by the test. If the provider does not expose a list, type the model by hand. |
+| **Save configuration** | Persists provider, base URL and model in the panel database. |
+
+Typical base URLs:
+
+| Provider | Base URL |
+|---|---|
+| OpenAI | `https://api.openai.com/v1` (or empty) |
+| DeepSeek | `https://api.deepseek.com/v1` |
+| GLM (Zhipu) | `https://open.bigmodel.cn/api/paas/v4` |
+| Ollama (native) | `http://127.0.0.1:11434` |
+| Ollama (OpenAI-compatible) | `http://127.0.0.1:11434/v1` |
+| Anthropic | `https://api.anthropic.com` (or empty) |
+| Gemini | `https://generativelanguage.googleapis.com` (or empty) |
+
+**Where each value lives.** Provider, endpoint and model go to SQLite
+(`network_baseline`, keys `settings.llm.*`). The API key never goes to SQLite:
+it stays in the panel process memory for the current session (8 h) and is lost
+on restart, or it is read from `LLM_API_KEY` in `.env` with mode `600`. The
+screen shows only the key source (`sesión (memoria)`, `.env (LLM_API_KEY)` or
+`ninguna`). The key is scoped per provider, so changing provider does not reuse
+the previous one's key. For a multi-worker deployment, use `.env`; the
+in-memory key is per process.
+
+- **Test connection.** `POST /config/llm/test` calls the provider's list
+  endpoint and returns the chat model ids as JSON; obvious non-chat entries
+  (embeddings, audio, moderation, rerank) are filtered. If the provider does not
+  expose a list, the screen shows a default list and the model can be typed by
+  hand.
+- **Save.** `POST /config/llm/save` stores only `provider`, `endpoint` and
+  `model` in the panel database (`network_baseline`, keys `settings.llm.*`).
+  **The API key is never written to SQLite.** It lives in the panel process
+  memory for the current session (8 h) and is lost on restart; for persistence,
+  put `LLM_API_KEY` in `.env` with mode `600`. The screen never renders the key,
+  only its source (`sesión (memoria)`, `.env (...)` or `ninguna`).
+- **Device recommendations.** The *observed ports* card of `/devices/<id>` has a
+  `[ solicitar recomendaciones ]` button. It is disabled with the tooltip
+  *Configure la IA en ajustes* until provider, model and key are available.
+  `POST /devices/<id>/recomendar` builds a context with identity, open ports and
+  the latest alerts, wraps it in `<device_data>...</device_data>`, and asks the
+  configured model for Markdown. The response is rendered with DOM text nodes,
+  never `innerHTML`.
+- **No background calls.** Nothing is sent to a provider until the operator
+  presses *Test*, *Explain* or *Request recommendations*. Only metadata already
+  stored by Batrade is sent: no packet payloads or captures.
+- **Security.** The configuration POSTs require the panel CSRF token and, when
+  `DASHBOARD_TOKEN` is set, an authenticated session. HTTPS is required for
+  public endpoints whenever an API key is sent; plain HTTP is accepted only for
+  loopback or private-LAN hosts. The key is redacted from provider errors and
+  never appears in logs or HTML.
+
+The event-level explainer at `/events/<id>/explicar` (and `batrade explain`)
+shares the same configuration and uses the same `<evento_json>` containment.
+
 ## Live panel
 
 The panel no longer needs a manual reload. Every `dashboard.live_poll_s` seconds (3 by
-default, range 1..60) the browser requests `GET /api/live` — the only JSON route in the
-project, and read-only — and uses the answer to refresh the *Panel* counters, the
+default, range 1..60) the browser requests `GET /api/live` — the read-only JSON
+route used by the live panel — and uses the answer to refresh the *Panel* counters, the
 *Alerts* table, the sensor heartbeat and the in-page notices. No WebSockets and no SSE:
 one `GET` every few seconds.
 
@@ -666,7 +739,8 @@ batrade/           Python package
   daemon.py        Background start/stop/status; systemd guard
   sensor.py        Monitoring daemon (multi-threaded)
   inventory.py     Device tracking and trust management
-  device_type.py   Explainable device-type classification (D-17)
+  device_type.py   Explainable device-type classification (D-17) and port policies (D-18)
+  llm.py           On-demand alert explanation with OpenAI-compatible/Anthropic/Gemini/Ollama APIs (D-19)
   notify.py        Alert dispatch with retry and deduplication
   db.py            Schema, versioned migrations, backups and connections
   store.py         Data access layer (all SQL)
@@ -699,7 +773,7 @@ batrade/           Python package
   dashboard/       Flask web dashboard
     app.py         Routes and view logic
     templates/     Jinja2 HTML templates
-    static/        CSS
+    static/        CSS and vanilla JS (live.js, ai.js, llm_config.js)
 deploy/            systemd units
 fixtures/pcaps/    Recorded captures for tests
 fixtures/nmap/     Synthetic nmap XML fixtures (UDP pass and version detection)
