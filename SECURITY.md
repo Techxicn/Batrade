@@ -34,10 +34,16 @@ Dentro de alcance:
 - **Exposición de datos**: leer eventos, dispositivos o el inventario sin sesión
   válida; que el panel sirva datos a otro origen; que `/api/live` filtre más de
   lo que la vista permite.
-- **Fuga de secretos** (`TELEGRAM_TOKEN`, `DASHBOARD_TOKEN`, `DISCORD_WEBHOOK`)
-  en logs, notificaciones, mensajes de error o el HTML del panel.
+- **Fuga de secretos** (`TELEGRAM_TOKEN`, `DASHBOARD_TOKEN`, `DISCORD_WEBHOOK`,
+  `LLM_API_KEY`) en logs, notificaciones, mensajes de error, prompts o el HTML
+  del panel.
 - **XSS o inyección de marcado** con datos de red (hostnames, banners de nmap,
-  nombres de fabricante son **no confiables** por definición).
+  nombres de fabricante son **no confiables** por definición) o con la respuesta
+  de un LLM. El panel debe renderizar el Markdown del modelo como texto/nodos
+  DOM, nunca como HTML crudo.
+- **Abuso del explicador/recomendador LLM**: exfiltración de `LLM_API_KEY`,
+  ejecución de HTML/JS desde la respuesta del modelo, o que un `POST` sin sesión
+  ni CSRF cambie proveedor, endpoint, modelo o clave.
 - **Path traversal** en el manejo de XML de nmap, exportaciones o rutas de
   `var/scans`.
 - **Denegación de servicio local**: una ruta del panel que bloquee el sensor, o
@@ -59,8 +65,9 @@ Fuera de alcance (conocido y aceptado, no hace falta reportarlo):
 - Hallazgos ya documentados y triados en `REPORTE_FALLOS.md` (incluidos los
   aceptados sin cambio, como la rotación del token CSRF o el `except Exception`
   del worker de escaneo) mientras no aportes un escenario nuevo que los agrave.
-- Fallos de terceros: `scapy`, `nmap`, `arp-scan`, `Flask`, `numpy`. Repórtalos
-  aguas arriba; si Batrade los empeora, entonces sí.
+- Fallos de terceros: `scapy`, `nmap`, `arp-scan`, `Flask`, `numpy` y los
+  proveedores LLM externos. Repórtalos aguas arriba; si Batrade los empeora,
+  entonces sí.
 - Ataques que ya requieren root o acceso físico a la máquina del sensor.
 
 ## Política de divulgación
@@ -98,7 +105,10 @@ El panel y el sensor están pensados para una máquina dedicada en la LAN:
   TLS delante (README, «Remote access to the panel»).
 - El sensor necesita `CAP_NET_RAW` y `CAP_NET_ADMIN`; el usuario del panel no.
 - La base SQLite, `.env`, `config.yaml` y `var/` no se publican ni se comparten:
-  contienen inventario y secretos de la red.
+  contienen inventario y secretos de la red. La API key del LLM vive en `.env`
+  o en la memoria del proceso, nunca en SQLite. Las consultas al proveedor solo
+  salen al pulsar **Probar conexión**, **Explicar** o **Solicitar
+  recomendaciones**; no hay llamadas automáticas en segundo plano.
 
 ## Reconocimiento
 

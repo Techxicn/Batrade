@@ -4,6 +4,13 @@
 **Versión analizada:** 0.1.0  
 **Base del análisis:** lectura completa del código fuente en `batrade/` + ejecución de la suite de tests
 
+> **Nota de vigencia (2026-11-30).** Este documento es el triaje histórico de
+> `0.1.0`. Las cifras de la auditoría (314 tests, después 480) y el estado de
+> cada hallazgo corresponden a ese momento. El árbol actual tiene **657 tests**
+> (`python -m pytest -p no:cacheprovider`) e incorpora los bloques `D-14`…`D-20`
+> (flujos, feedback, tipos de dispositivo, políticas de puertos y explicador/
+> recomendaciones LLM), que no forman parte de esta auditoría.
+
 ---
 
 ## Resultado de la suite de tests
@@ -18,12 +25,12 @@ Todos los tests pasan. La columna **Cubierto por tests** en el resumen final ind
 
 ---
 
-## Estado actual (cierre de la fase 6)
+## Estado en la auditoría (cierre de la fase 6)
 
 Este informe se escribió con 314 tests y el código de `0.1.0` recién auditado.
 Las secciones siguientes se conservan **como registro histórico del triaje**: no
-se reescriben. Lo que sigue es el estado verificado hoy contra el árbol actual
-(suite de 480 tests), hallazgo por hallazgo.
+se reescriben. Lo que sigue es el estado verificado en la auditoría original
+(suite de 480 tests en ese momento), hallazgo por hallazgo.
 
 ### Cerrados
 

@@ -313,8 +313,8 @@ reales sin aumentar falsos positivos en ordenadores o servidores.
 **Decisión.** `batrade/llm.py` explica alertas concretas bajo demanda (desde
 `/events/<id>/explicar` y `batrade explain <id>`) usando únicamente
 `urllib.request` de la biblioteca estándar, sin dependencias nuevas. Soporta
-los formatos de API `openai` (compatible con OpenAI, OpenRouter, Groq,
-DeepSeek, Mistral, xAI, Together y cualquier endpoint compatible), `anthropic`
+los formatos de API `openai`/`openai-compatible` (OpenAI, OpenRouter, Groq,
+DeepSeek, GLM, Mistral, xAI, Together y cualquier endpoint compatible), `anthropic`
 (Claude), `gemini` (Google) y `ollama`, permitiendo elegir libremente modelo y
 endpoint y pegar la API key al vuelo o guardarla en `.env` con permisos `600`
 (`llm.api_key_env`, por defecto `LLM_API_KEY`). Nunca se hacen llamadas
@@ -328,3 +328,39 @@ atar Batrade a un SDK propietario ni a hardware capaz de correr un LLM local.
 Hacerlo estrictamente bajo demanda, mostrando antes el JSON saneado y aislando
 la API key en `.env` (o en memoria por petición), mantiene el control total de
 privacidad y las garantías de seguridad del panel.
+
+**Extensión.** D-20 añade la pantalla visual `/config/llm`, la clave temporal en
+memoria de sesión y las recomendaciones por dispositivo; el explicador de
+eventos sigue usando la misma infraestructura y la misma contención XML.
+
+---
+
+## D-20 · Configuración visual de IA y recomendaciones por dispositivo
+
+**Decisión.** La configuración del explicador se gestiona desde una pantalla
+SSR en `/config/llm`, con un proveedor activo a la vez: `openai`,
+`openai-compatible` (DeepSeek, GLM, OpenRouter, Groq, Mistral, xAI, Together,
+LM Studio…), `anthropic`, `gemini` u `ollama`. `POST /config/llm/test` consulta
+el listado nativo del proveedor y devuelve los modelos; `POST /config/llm/save`
+persiste únicamente `provider`, `endpoint` y `model` en `network_baseline`
+(claves `settings.llm.*`). La API key nunca se guarda en SQLite: vive en la
+memoria del proceso, asociada a la sesión y al proveedor, con TTL de 8 h, o se
+lee de `LLM_API_KEY` en `.env`. Si la clave activa viene de `.env`, la pantalla
+queda en modo lectura y solo permite probar la conexión; para cambiarla hay que
+editar el archivo. `POST /config/llm/reset` borra la configuración del panel y
+la clave temporal, sin tocar `.env`.
+
+La misma configuración alimenta `POST /devices/<id>/recomendar`, que construye
+un contexto con identidad, puertos abiertos y alertas recientes, lo encapsula en
+`<device_data>...</device_data>` y pide un informe breve y táctico: riesgo,
+hallazgos y lista numerada de acciones. La respuesta se renderiza como Markdown
+con un parser propio que crea nodos DOM y nunca usa `innerHTML`. Las llamadas
+usan `llm.timeout_s` (45 s por defecto, 1..120) para tolerar la latencia de
+generación en la nube.
+
+**Por qué.** El operador puede configurar la IA sin editar YAML ni reiniciar el
+panel, y ve de inmediato qué configuración está activa. Mantener la clave fuera
+de SQLite y bloquear la edición cuando procede de `.env` evita duplicar
+secretos y estados incoherentes. Un prompt acotado y táctico reduce el ruido,
+mientras que el renderizado seguro y el scroll interno mantienen el panel
+utilizable incluso con tablas o respuestas largas.
