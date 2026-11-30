@@ -255,6 +255,29 @@ def test_build_device_prompt_encapsula_datos_y_redacta_secretos(cfg_local):
     assert "sk-secreto" not in user_p2
 
 
+def test_prompt_dispositivo_es_breve_y_tactico():
+    from batrade.llm import build_device_prompt
+
+    sys_p, _ = build_device_prompt({"dispositivo": {}})
+    for needle in (
+        "máximo 3 párrafos",
+        "NO divagues",
+        "Riesgo (Alto/Medio/Bajo)",
+        "Acciones recomendadas",
+        "estrictamente en Markdown",
+    ):
+        assert needle in sys_p
+
+
+def test_ai_js_renderiza_tablas_sin_librerias_externas():
+    from pathlib import Path
+    base = Path(__file__).resolve().parent.parent / "batrade/dashboard/static"
+    texto = (base / "ai.js").read_text(encoding="utf-8")
+    assert "ai-table" in texto
+    assert "splitRow" in texto
+    assert "marked" not in texto.lower()
+
+
 # --------------------------------------------------------------------------- #
 # Configuración visual
 # --------------------------------------------------------------------------- #
