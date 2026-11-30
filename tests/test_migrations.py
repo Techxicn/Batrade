@@ -53,6 +53,23 @@ def test_v1_database_migrates_without_losing_data(tmp_path):
         # La migración v2 deja el índice de purga de la cola.
         indexes = {r["name"] for r in conn.execute("PRAGMA index_list(notification_queue)")}
         assert "idx_nq_estado_ts" in indexes
+        # La migración v3 añade las columnas de tipo de dispositivo (D-17) con defaults.
+        assert device["tipo_dispositivo"] == "desconocido"
+        assert device["tipo_origen"] == "auto"
+        assert device["tipo_motivo"] is None
+        dev_indexes = {r["name"] for r in conn.execute("PRAGMA index_list(devices)")}
+        assert "idx_devices_tipo" in dev_indexes
+    finally:
+        conn.close()
+
+
+def test_v3_migration_is_idempotent(tmp_path):
+    """Reejecutar _migration_v3_device_type sobre una base ya migrada no falla."""
+    conn = db.initialize(tmp_path / "idemp.db")
+    try:
+        db._migration_v3_device_type(conn)
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(devices)")}
+        assert {"tipo_dispositivo", "tipo_origen", "tipo_motivo"}.issubset(cols)
     finally:
         conn.close()
 

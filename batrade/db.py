@@ -184,9 +184,28 @@ def _migration_v2_notification_index(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_v3_device_type(conn: sqlite3.Connection) -> None:
+    """Columnas aditivas para la clasificación de tipo de dispositivo (D-17)."""
+    cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(devices)")}
+    if "tipo_dispositivo" not in cols:
+        conn.execute(
+            "ALTER TABLE devices ADD COLUMN tipo_dispositivo TEXT NOT NULL DEFAULT 'desconocido'"
+        )
+    if "tipo_origen" not in cols:
+        conn.execute(
+            "ALTER TABLE devices ADD COLUMN tipo_origen TEXT NOT NULL DEFAULT 'auto'"
+        )
+    if "tipo_motivo" not in cols:
+        conn.execute("ALTER TABLE devices ADD COLUMN tipo_motivo TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_devices_tipo ON devices(tipo_dispositivo)"
+    )
+
+
 MIGRATIONS: list[tuple[int, str | Sequence[str] | Callable[[sqlite3.Connection], None]]] = [
     (1, SCHEMA_V1),
     (2, _migration_v2_notification_index),
+    (3, _migration_v3_device_type),
 ]
 
 # La versión del esquema se deriva de la lista: una sola fuente de verdad.
