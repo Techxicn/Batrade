@@ -560,12 +560,13 @@ def create_app(cfg: Config) -> Flask:
 
     @app.route("/events/<int:event_id>/explicar", methods=["GET", "POST"])
     def event_explain(event_id: int):  # noqa: ANN202
-        """Explica una alerta bajo demanda con cualquier LLM vía API key (D-19).
+        """Explica una alerta bajo demanda con cualquier LLM vía API key (D-19/D-20).
 
-        Nunca escribe en SQLite ni guarda la API key en cookies de sesión. Si el
-        operador marca ``save_key``, guarda la clave en ``.env`` (permisos 600).
+        Nunca escribe en SQLite ni en ``.env`` ni guarda la API key en cookies de
+        sesión: si el operador marca ``remember_key``, la clave queda sólo en la
+        caché en memoria de la sesión (TTL 8 h), igual que en ``/config/llm``.
         """
-        from batrade.config import LLM_PROVIDERS, save_dotenv_secret
+        from batrade.config import LLM_PROVIDERS
         from batrade.llm import (LLM_PRESETS, LlmError, build_event_context,
                                  explain_event, resolve_endpoint)
 
@@ -588,31 +589,37 @@ def create_app(cfg: Config) -> Flask:
             model = (request.form.get("model") or "").strip()
             endpoint = (request.form.get("endpoint") or "").strip()
             api_key_in = (request.form.get("api_key") or "").strip()
-            save_key = request.form.get("save_key") == "1"
+            remember_key = request.form.get("remember_key") == "1"
             form_state = {
                 "provider": provider if provider in LLM_PROVIDERS else llm_efectivo.provider,
                 "model": model or llm_efectivo.model,
                 "endpoint": endpoint,
             }
-            if save_key and api_key_in:
-                try:
-                    save_dotenv_secret(cfg.root, cfg.llm.api_key_env, api_key_in)
-                    cfg.llm.api_key = api_key_in
-                    cfg.secrets[cfg.llm.api_key_env] = api_key_in
-                    flash(f"API key guardada en .env ({cfg.llm.api_key_env}, permisos 600)", "ok")
-                except (OSError, ValueError) as exc:
-                    flash(f"No se pudo guardar la API key en .env: {exc}", "error")
+            if remember_key and api_key_in:
+                if _remember_llm_key(api_key_in, form_state["provider"]):
+                    flash(
+                        "API key recordada en la memoria de esta sesión (8 h, nunca en disco)",
+                        "ok",
+                    )
+                else:
+                    flash("La API key contiene caracteres no válidos", "error")
+            clave_efectiva = (
+                api_key_in
+                or _session_llm_key(form_state["provider"])
+                or llm_efectivo.api_key
+            )
             try:
                 resultado = explain_event(
                     conn, event_id, cfg,
                     provider=form_state["provider"],
                     model=form_state["model"],
                     endpoint=endpoint,
-                    api_key=api_key_in or llm_efectivo.api_key,
+                    api_key=clave_efectiva,
                 )
             except LlmError as exc:
                 flash(str(exc), "error")
 
+        key_source = _llm_key_source(form_state["provider"])
         return render_template(
             "explain.html",
             event=event,
@@ -621,7 +628,8 @@ def create_app(cfg: Config) -> Flask:
             form_state=form_state,
             presets=LLM_PRESETS,
             providers=LLM_PROVIDERS,
-            has_saved_key=bool(llm_efectivo.api_key),
+            key_source=key_source,
+            has_saved_key=key_source != "ninguna",
         )
 
     # ---------------------------------------------------- configuración de IA
