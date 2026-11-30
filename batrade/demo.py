@@ -126,21 +126,24 @@ def _seed_ports(conn, cfg: Config, ctx: scenarios.ScenarioContext,
             continue
         device_id = int(device["id"])
         diff = store.apply_scan_ports(conn, device_id, ports, now_ms(), cfg.scan.risky_ports)
+        from batrade.device_type import evaluate_port_policy
         from batrade.inventory import reclassify_device
-        reclassify_device(conn, device_id, gateway_ip=cfg.network.gateway_ip)
+        clasif = reclassify_device(conn, device_id, gateway_ip=cfg.network.gateway_ip)
+        tipo_disp = clasif.tipo if clasif is not None else "desconocido"
         findings = []
         for p in diff["new_risky"]:
+            pol = evaluate_port_policy(tipo_disp, p["protocol"], p["port"])
             findings.append(Finding(
-                tipo="port_risky", severidad="warn",
+                tipo="port_risky", severidad=pol.severidad if pol else "warn",
                 clave=f"port:risky:{device_id}:{p['protocol']}:{p['port']}",
                 ip_origen=ip, mac_origen=device["mac"],
                 detalle={
                     "resumen": (f"{ip} expone el puerto {p['port']}/{p['protocol']} "
                                 f"({p['service'] or 'desconocido'})"),
-                    "por_que": p["reason"],
-                    "accion": "Deshabilitar el servicio o aislar el dispositivo.",
+                    "por_que": f"{p['reason']}. {pol.motivo}" if pol else p["reason"],
+                    "accion": pol.accion if pol else "Deshabilitar el servicio o aislar el dispositivo.",
                     "puerto": p["port"], "protocolo": p["protocol"],
-                    "servicio": p["service"],
+                    "servicio": p["service"], "tipo_dispositivo": tipo_disp,
                 },
             ))
         if findings:

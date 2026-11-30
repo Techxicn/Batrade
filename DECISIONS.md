@@ -284,3 +284,24 @@ avisos `device_new` / `port_risky` / `port_new` con contexto accionable, y
 permite que el operador entienda y corrija cada etiqueta. Conservar las
 correcciones con `tipo_origen = 'manual'` evita perder el criterio humano y
 acumula etiquetas limpias por si más adelante tiene sentido entrenar un modelo.
+
+---
+
+## D-18 · Políticas de puertos por tipo de dispositivo
+
+**Decisión.** `batrade/device_type.py` incorpora `evaluate_port_policy(tipo,
+protocolo, puerto)` para detectar servicios incoherentes con roles domésticos
+específicos (`camara`, `iot`, `impresora`, `tv`, `movil` y `router`), dejando
+sin restricciones extra a `pc`, `servidor` y `desconocido`. Cuando un puerto ya
+está en `scan.risky_ports` y vulnera la política del rol (p. ej. Telnet o SMB
+en una cámara o IoT), `Sensor._scan_findings` eleva la severidad de `port_risky`
+a `crit` y añade el motivo específico. Cuando el puerto no está en
+`scan.risky_ports` pero vulnera la política (p. ej. ADB `5555/tcp` en un móvil
+o SSH `22/tcp` en una cámara), emite `port_policy` aunque el equipo siga en
+estado `desconocido`.
+
+**Por qué.** Un mismo puerto no significa lo mismo en todos los equipos: SSH en
+un servidor es normal, pero Telnet/SMB en una cámara IP o ADB por red en un
+móvil son señales de compromiso o exposición grave. Reutilizar el `tipo` de
+D-17 evita añadir otra tabla de configuración obligatoria y prioriza alertas
+reales sin aumentar falsos positivos en ordenadores o servidores.
