@@ -824,6 +824,8 @@ class Sensor:
                                       self.cfg.scan.risky_ports,
                                       protocolos=result.protocols,
                                       perfil=job.profile)
+        from batrade.inventory import reclassify_device
+        reclassify_device(conn, device_id, gateway_ip=self.cfg.network.gateway_ip)
         findings = self._scan_findings(conn, device_id, job, diff, result)
         self._persist(conn, findings, now_ms())
 
@@ -835,6 +837,9 @@ class Sensor:
         nombre = (device["alias"] or device["hostname"] or device["ip_actual"]
                   if device else job.ip)
         state = device["estado_confianza"] if device else "desconocido"
+        tipo_disp = (str(device["tipo_dispositivo"])
+                     if device and "tipo_dispositivo" in device.keys()
+                     else "desconocido")
         out = []
         for p in diff["new_risky"]:
             out.append(Finding(
@@ -850,6 +855,7 @@ class Sensor:
                                "dispositivo en una VLAN de invitados."),
                     "puerto": p["port"], "protocolo": p["protocol"],
                     "servicio": p["service"], "version": p.get("version"),
+                    "tipo_dispositivo": tipo_disp,
                 },
             ))
         for p in diff["new_ports"]:
@@ -863,6 +869,7 @@ class Sensor:
                 detalle={
                     "resumen": (f"Nuevo puerto {p['port']}/{p['protocol']} en {nombre}, "
                                 "antes marcado como confiable"),
+                    "tipo_dispositivo": tipo_disp,
                     "por_que": "Un equipo de confianza abrió un servicio que no tenía.",
                     "accion": "Comprobar si es una actualización legítima o un compromiso.",
                     "puerto": p["port"], "protocolo": p["protocol"],

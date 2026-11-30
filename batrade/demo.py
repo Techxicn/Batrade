@@ -126,6 +126,8 @@ def _seed_ports(conn, cfg: Config, ctx: scenarios.ScenarioContext,
             continue
         device_id = int(device["id"])
         diff = store.apply_scan_ports(conn, device_id, ports, now_ms(), cfg.scan.risky_ports)
+        from batrade.inventory import reclassify_device
+        reclassify_device(conn, device_id, gateway_ip=cfg.network.gateway_ip)
         findings = []
         for p in diff["new_risky"]:
             findings.append(Finding(

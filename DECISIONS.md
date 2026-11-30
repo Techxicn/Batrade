@@ -262,3 +262,25 @@ por máximo del scorer: incorporar un `fp` muy extremo eleva el techo de la lín
 base y podría hacer bajar por debajo del umbral a una anomalía real. La tasa de
 falsos positivos divide por `tp + fp` y no por el total de eventos para no
 maquillar el ruido cuando casi todas las alertas siguen sin evaluar.
+
+---
+
+## D-17 · Clasificación de tipo de dispositivo por reglas explicables con override manual
+
+**Decisión.** Cada equipo en `devices` recibe un `tipo_dispositivo` cerrado
+(`router`, `camara`, `impresora`, `tv`, `movil`, `pc`, `servidor`, `iot` o
+`desconocido`), un `tipo_origen` (`auto` o `manual`) y un `tipo_motivo`
+legible, añadidos mediante la migración aditiva v3. `batrade/device_type.py`
+combina señales que Batrade ya recoge sin puerto espejo —gateway, puertos y
+servicios abiertos de `nmap`, hostname, fabricante OUI y MAC aleatoria— mediante
+reglas ponderadas deterministas. Los fabricantes multi-categoría (Apple,
+Samsung, HP, LG, Sony, Xiaomi…) no clasifican por sí solos. La clasificación se
+recalcula al avistar el equipo y tras cada escaneo de puertos, pero nunca pisa
+una categoría fijada manualmente en `/devices/<id>`.
+
+**Por qué.** Un clasificador por reglas explicables funciona desde el primer día
+sin corpus etiquetado ni dependencias nuevas, enriquece el inventario y los
+avisos `device_new` / `port_risky` / `port_new` con contexto accionable, y
+permite que el operador entienda y corrija cada etiqueta. Conservar las
+correcciones con `tipo_origen = 'manual'` evita perder el criterio humano y
+acumula etiquetas limpias por si más adelante tiene sentido entrenar un modelo.
