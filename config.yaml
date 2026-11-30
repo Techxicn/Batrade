@@ -119,7 +119,7 @@ llm:
   endpoint: ""
   model: gpt-4o-mini
   api_key_env: LLM_API_KEY
-  timeout_s: 20
+  timeout_s: 45
   max_chars: 1600
 
 notify:

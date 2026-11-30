@@ -131,7 +131,9 @@ class LlmCfg:
     model: str = ""
     api_key_env: str = "LLM_API_KEY"
     api_key: str | None = field(default=None, repr=False)
-    timeout_s: float = 20.0
+    # 45 s: la generación de texto en la nube puede tardar bastante más que un
+    # listado de modelos. Sigue siendo configurable en config.yaml (1..120).
+    timeout_s: float = 45.0
     max_chars: int = 1600
 
 
@@ -580,7 +582,7 @@ def load_config(path: str | Path = "config.yaml",
         model=str(_get(llm_raw, "model", llm_model_default)).strip(),
         api_key_env=llm_key_env,
         api_key=llm_api_key,
-        timeout_s=float(_get(llm_raw, "timeout_s", 20.0)),
+        timeout_s=float(_get(llm_raw, "timeout_s", 45.0)),
         max_chars=int(_get(llm_raw, "max_chars", 1600)),
     )
     if llm.provider not in LLM_PROVIDERS:

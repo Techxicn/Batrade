@@ -387,6 +387,7 @@ input[type=text], input[type=search], input[type=password], input[type=url], sel
 }
 input::placeholder { color: var(--faint); }
 input:focus, select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+input[readonly], select:disabled { opacity: .7; cursor: not-allowed; }
 form.inline select { width: auto; padding: 3px 6px; font-size: 12px; }
 form.inline button { margin: 0; }
 

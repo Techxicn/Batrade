@@ -438,7 +438,7 @@ def list_available_models(
     api_key: str | None,
     *,
     provider: str = "openai-compatible",
-    timeout_s: float = 10.0,
+    timeout_s: float = 45.0,
     fallback: list[str] | tuple[str, ...] | None = None,
     opener: Callable[..., Any] | None = None,
 ) -> list[str]:
@@ -518,6 +518,11 @@ def list_available_models(
         ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         msg = redactar(str(exc), secretos)
+        if isinstance(exc, TimeoutError) or "timed out" in msg.lower():
+            raise LlmError(
+                f"el proveedor no respondió en {float(timeout_s):g} s al listar "
+                "modelos; aumenta llm.timeout_s"
+            ) from exc
         raise LlmError(f"no se pudo contactar con {base}: {msg}") from exc
     try:
         payload = json.loads(raw)
@@ -695,6 +700,11 @@ def _call_llm(
         ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         msg = redactar(str(exc), todos_secretos)
+        if isinstance(exc, TimeoutError) or "timed out" in msg.lower():
+            raise LlmError(
+                f"el LLM no respondió en {float(cfg_llm.timeout_s):g} s; "
+                "aumenta llm.timeout_s o prueba otro modelo"
+            ) from exc
         raise LlmError(
             f"no se pudo contactar con el LLM en {base_visible}: {msg}"
         ) from exc

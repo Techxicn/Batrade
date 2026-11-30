@@ -299,6 +299,13 @@ def create_app(cfg: Config) -> Flask:
                 return None
             return key
 
+    def _clear_session_llm_key() -> None:
+        sid = _llm_session_id()
+        if sid is None:
+            return
+        with _llm_keys_lock:
+            _llm_keys.pop(sid, None)
+
     def _llm_key_source(provider: str) -> str:
         if _session_llm_key(provider):
             return "sesión (memoria)"
@@ -630,6 +637,7 @@ def create_app(cfg: Config) -> Flask:
                                  llm_config_ready)
         conn = get_db()
         llm = _llm_efectivo(conn)
+        key_source = _llm_key_source(llm.provider)
         return render_template(
             "config_llm.html",
             llm=llm,
@@ -637,7 +645,9 @@ def create_app(cfg: Config) -> Flask:
             defaults=DEFAULT_MODELS,
             endpoints=DEFAULT_ENDPOINTS,
             presets=LLM_PRESETS,
-            key_source=_llm_key_source(llm.provider),
+            key_source=key_source,
+            has_key=key_source != "ninguna",
+            env_managed=key_source.startswith(".env"),
             llm_ready=llm_config_ready(llm),
             saved=db.get_meta(conn, SETTING_LLM_PROVIDER) is not None,
         )
@@ -676,6 +686,7 @@ def create_app(cfg: Config) -> Flask:
         try:
             modelos = list_available_models(
                 base, key, provider=provider, fallback=fallback,
+                timeout_s=cfg.llm.timeout_s,
             )
         except LlmError as exc:
             return _json_response(
@@ -726,6 +737,14 @@ def create_app(cfg: Config) -> Flask:
                 flash(error, "error")
             return redirect(url_for("llm_config"))
 
+        if _llm_key_source(provider).startswith(".env"):
+            flash(
+                "Configuración gestionada por .env. Para cambiarla, edita el "
+                f"archivo .env ({cfg.llm.api_key_env}) y reinicia el panel.",
+                "warn",
+            )
+            return redirect(url_for("llm_config"))
+
         if key and not _remember_llm_key(key, provider):
             flash("La API key contiene caracteres no válidos", "error")
             return redirect(url_for("llm_config"))
@@ -753,6 +772,40 @@ def create_app(cfg: Config) -> Flask:
                 f"{cfg.llm.api_key_env} (permisos 600).",
                 "warn",
             )
+        return redirect(url_for("llm_config"))
+
+    @app.route("/config/llm/reset", methods=["POST"])
+    def llm_config_reset():  # noqa: ANN202
+        """Borra la configuración de IA del panel y la clave temporal.
+
+        Nunca toca ``.env``: si la clave persistente está allí, el panel queda
+        en modo gestionado y este botón no está disponible.
+        """
+        from batrade.llm import (SETTING_LLM_ENDPOINT, SETTING_LLM_MODEL,
+                                 SETTING_LLM_PROVIDER, SETTING_LLM_UPDATED_TS)
+
+        conn = get_db()
+        llm = _llm_efectivo(conn)
+        if _llm_key_source(llm.provider).startswith(".env"):
+            flash(
+                "Configuración gestionada por .env. Para cambiarla, edita el "
+                f"archivo .env ({cfg.llm.api_key_env}) y reinicia el panel.",
+                "warn",
+            )
+            return redirect(url_for("llm_config"))
+
+        _clear_session_llm_key()
+        for clave in (SETTING_LLM_PROVIDER, SETTING_LLM_ENDPOINT,
+                      SETTING_LLM_MODEL, SETTING_LLM_UPDATED_TS):
+            db.set_meta(conn, clave, None, now_ms())
+        if cfg.llm.api_key:
+            flash(
+                "Configuración del panel borrada. La clave de .env sigue activa "
+                "y se usará como configuración de respaldo.",
+                "ok",
+            )
+        else:
+            flash("Configuración de IA desconectada. Puedes empezar de nuevo.", "ok")
         return redirect(url_for("llm_config"))
 
     @app.route("/devices/<int:device_id>/recomendar", methods=["POST"])
