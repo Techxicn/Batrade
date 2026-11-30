@@ -409,6 +409,7 @@ Together, LM Studio or any endpoint that implements `GET /models` and
 | **Test connection and find models** | Calls the provider's list endpoint and fills the model selector; non-chat ids are filtered. |
 | **Model** | Text field plus a selector populated by the test. If the provider does not expose a list, type the model by hand. |
 | **Save configuration** | Persists provider, base URL and model in the panel database. |
+| **Disconnect / Change API** | Appears when the panel has a saved configuration or an in-memory key. Clears both and lets you start over; it never edits `.env`. |
 
 Typical base URLs:
 
@@ -430,6 +431,23 @@ screen shows only the key source (`sesión (memoria)`, `.env (LLM_API_KEY)` or
 `ninguna`). The key is scoped per provider, so changing provider does not reuse
 the previous one's key. For a multi-worker deployment, use `.env`; the
 in-memory key is per process.
+
+**Timeouts.** Model listing and text generation use `llm.timeout_s`, default
+**45 seconds** (range 1..120). Increase it for slow cloud models or long
+recommendations; a timeout returns an actionable error that names the configured
+limit instead of the raw `urllib` message.
+
+**Managed by `.env`.** If the active key comes from `.env`, the screen is
+read-only: provider, endpoint, model and key inputs are locked, **Save** is
+disabled, and a banner explains that the configuration must be changed in the
+file. **Test connection** remains available to verify the `.env` configuration.
+The panel never rewrites `.env`.
+
+**Disconnect / Change API.** For panel-saved configurations, this button clears
+the `settings.llm.*` rows and the in-memory key for the current session, so the
+next request starts from an empty configuration. It does not delete or modify
+`LLM_API_KEY` in `.env`; if that key exists, it becomes the fallback after the
+panel configuration is cleared.
 
 - **Test connection.** `POST /config/llm/test` calls the provider's list
   endpoint and returns the chat model ids as JSON; obvious non-chat entries

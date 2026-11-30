@@ -13,6 +13,20 @@
   </span>
 </div>
 
+{% if env_managed %}
+<div class="banner warn" role="status">
+  <strong>Configuración gestionada por .env.</strong>
+  Para cambiarla, edita <code>{{ cfg.llm.api_key_env }}</code> en el archivo
+  <code>.env</code> y reinicia el panel. Los campos de esta pantalla están
+  bloqueados para no duplicar la configuración.
+</div>
+{% elif has_key %}
+<div class="banner" role="status">
+  <strong>Clave detectada en {{ key_source }}.</strong>
+  Los campos muestran la configuración activa; no necesitas volver a escribirla.
+</div>
+{% endif %}
+
 <div class="columns">
   <section class="card grow">
     <header class="card-head">
@@ -27,7 +41,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
 
       <label>Preset rápido
-        <select id="llm-preset">
+        <select id="llm-preset" {% if env_managed %}disabled{% endif %}>
           <option value="">— elegir proveedor conocido —</option>
           {% for p in presets %}
           <option value="{{ p['id'] }}"
@@ -39,7 +53,7 @@
       </label>
 
       <label>Proveedor
-        <select name="provider" id="llm-provider">
+        <select name="provider" id="llm-provider" {% if env_managed %}disabled{% endif %}>
           {% for key, label in providers %}
           <option value="{{ key }}"
                   data-default-endpoint="{{ endpoints.get(key, '') }}"
@@ -53,7 +67,7 @@
         <input type="url" name="base_url" id="llm-base-url"
                value="{{ llm.endpoint }}"
                placeholder="https://api.deepseek.com/v1"
-               spellcheck="false">
+               spellcheck="false" {% if env_managed %}readonly{% endif %}>
       </label>
       <p class="field-help">
         DeepSeek: <code>https://api.deepseek.com/v1</code> ·
@@ -66,36 +80,61 @@
       <label>API key
         <input type="password" name="api_key" id="llm-api-key"
                autocomplete="new-password"
-               placeholder="{% if key_source == 'ninguna' %}sk-... / AIza... / sk-ant-...{% else %}ya configurada en {{ key_source }} (déjalo vacío para conservarla){% endif %}">
+               {% if env_managed %}readonly{% endif %}
+               placeholder="{% if env_managed %}******** (clave guardada en .env){% elif has_key %}******** (clave guardada en memoria){% else %}sk-... / AIza... / sk-ant-...{% endif %}">
       </label>
       <p class="field-help">
+        {% if env_managed %}
+        La clave se está leyendo de <code>.env</code>. Cambia
+        <code>{{ cfg.llm.api_key_env }}</code> en el archivo y reinicia el panel.
+        {% elif has_key %}
+        Clave en {{ key_source }}. Déjalo vacío para conservarla o pega otra para
+        reemplazarla solo en esta sesión.
+        {% else %}
         La API key <strong>no se guarda en SQLite</strong>. Se mantiene solo en la
         memoria de esta sesión del panel; para persistir, añádela a
         <code>.env</code> como <code>{{ cfg.llm.api_key_env }}</code> con permisos
         <code>600</code>. Un reinicio del panel olvida la clave temporal.
+        {% endif %}
       </p>
 
       <div class="model-row">
         <label>Modelo
           <input type="text" name="model" id="llm-model"
                  value="{{ llm.model }}" placeholder="deepseek-chat" required
-                 spellcheck="false">
+                 spellcheck="false" {% if env_managed %}readonly{% endif %}>
         </label>
         <label>Modelos detectados
-          <select id="llm-model-select">
+          <select id="llm-model-select" {% if env_managed %}disabled{% endif %}>
             <option value="">— prueba la conexión —</option>
+            {% if llm.model %}<option value="{{ llm.model }}" selected>{{ llm.model }}</option>{% endif %}
           </select>
         </label>
       </div>
 
       <div class="form-actions">
-        <button class="btn" type="button" id="llm-test">Probar conexión y buscar modelos</button>
-        <button class="btn" type="submit" id="llm-save">Guardar configuración</button>
+        <button class="btn" type="button" id="llm-test"
+                {% if env_managed %}title="Probar la configuración gestionada por .env"{% endif %}>Probar conexión y buscar modelos</button>
+        <button class="btn" type="submit" id="llm-save"
+                {% if env_managed %}disabled{% endif %}>Guardar configuración</button>
       </div>
       <p class="form-status" id="llm-status" role="status" aria-live="polite">
-        {% if saved %}Configuración guardada en la base del panel.{% else %}Sin configuración guardada todavía.{% endif %}
+        {% if env_managed %}Configuración bloqueada por .env.
+        {% elif saved %}Configuración guardada en la base del panel.
+        {% else %}Sin configuración guardada todavía.{% endif %}
       </p>
     </form>
+
+    {% if not env_managed and (saved or has_key) %}
+    <form class="form-actions" method="post" action="{{ url_for('llm_config_reset') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn ghost" type="submit" id="llm-reset">Desconectar / Cambiar API</button>
+    </form>
+    <p class="field-help">
+      Borra la configuración guardada en el panel y la clave temporal en memoria.
+      No modifica <code>.env</code>.
+    </p>
+    {% endif %}
   </section>
 
   <aside class="card side">
@@ -106,9 +145,25 @@
         {% if llm.endpoint %}{{ llm.endpoint }}{% else %}(oficial del proveedor){% endif %}
       </dd>
       <dt>Modelo</dt><dd>{{ llm.model or "—" }}</dd>
-      <dt>API key</dt><dd>{{ key_source }}</dd>
-      <dt>Persistencia</dt><dd>{{ "guardada" if saved else "solo config.yaml" }}</dd>
+      <dt>API key</dt><dd>{{ key_source }}{% if has_key %} · detectada{% endif %}</dd>
+      <dt>Persistencia</dt><dd>
+        {% if env_managed %}gestionada por .env
+        {% elif saved %}guardada en el panel
+        {% else %}solo config.yaml{% endif %}
+      </dd>
     </dl>
+
+    {% if env_managed %}
+    <p class="muted small">
+      Configuración gestionada por <code>.env</code>. Para cambiarla, edita el
+      archivo y reinicia el panel.
+    </p>
+    {% elif has_key %}
+    <p class="muted small">
+      Clave detectada en {{ key_source }}. La configuración activa se muestra
+      arriba; «Desconectar / Cambiar API» borra solo lo guardado por el panel.
+    </p>
+    {% endif %}
 
     <hr>
     <p class="muted small">

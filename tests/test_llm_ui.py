@@ -268,6 +268,121 @@ def test_config_llm_get_renderiza_formulario_y_aviso_de_privacidad(cfg_local):
     assert "no se guarda en SQLite".encode() in respuesta.data
 
 
+def test_timeout_de_ia_es_45_por_defecto_y_configurable(tmp_path, cfg_local):
+    from batrade.config import LlmCfg
+    from batrade.llm import explain_context, list_available_models
+
+    assert cfg_local.llm.timeout_s == 45.0
+    assert LlmCfg(provider="openai", model="gpt-4o-mini").timeout_s == 45.0
+
+    ruta = tmp_path / "lento.yaml"
+    ruta.write_text(_YAML_SIM + "\nllm:\n  timeout_s: 60\n", encoding="utf-8")
+    assert load_config(ruta, tmp_path).llm.timeout_s == 60.0
+
+    capturado = {}
+
+    def _opener(req, timeout):
+        capturado["timeout"] = timeout
+        return _FakeResp({"choices": [{"message": {"content": "ok"}}]})
+
+    cfg_llm = LlmCfg(provider="openai", endpoint="", model="gpt-4o-mini",
+                     api_key="sk-x", timeout_s=60)
+    assert explain_context({"evento": {"id": 1}}, cfg_llm, opener=_opener) == "ok"
+    assert capturado["timeout"] == 60.0
+
+    def _opener_modelos(req, timeout):
+        capturado["timeout_modelos"] = timeout
+        return _FakeResp({"data": [{"id": "modelo"}]})
+
+    list_available_models("https://api.deepseek.com/v1", "sk-x",
+                          opener=_opener_modelos)
+    assert capturado["timeout_modelos"] == 45.0
+
+
+def test_timeout_se_traduce_en_un_error_accionable():
+    from batrade.config import LlmCfg
+    from batrade.llm import explain_context
+
+    def _timeout(req, timeout):
+        raise TimeoutError("The read operation timed out")
+
+    cfg_llm = LlmCfg(provider="openai", model="gpt-4o-mini",
+                     api_key="sk-x", timeout_s=45)
+    with pytest.raises(LlmError, match="45"):
+        explain_context({"evento": {"id": 1}}, cfg_llm, opener=_timeout)
+
+
+def test_config_llm_get_muestra_config_guardada_y_clave_en_memoria(cfg_local):
+    client = _client(cfg_local)
+    token = _csrf(client)
+    client.post(
+        "/config/llm/save",
+        data={"csrf": token, "provider": "openai-compatible",
+              "base_url": "https://api.deepseek.com/v1",
+              "model": "deepseek-chat", "api_key": "sk-deepseek-1234"},
+    )
+    html = client.get("/config/llm").get_data(as_text=True)
+    assert 'value="openai-compatible"' in html
+    assert 'value="https://api.deepseek.com/v1"' in html
+    assert 'value="deepseek-chat"' in html
+    assert "******** (clave guardada en memoria)" in html
+    assert "Clave detectada en sesión (memoria)" in html
+    assert "Desconectar / Cambiar API" in html
+
+
+def test_config_llm_bloquea_edicion_si_la_clave_viene_de_env(cfg_local):
+    _configure_llm(cfg_local, api_key="sk-env-1234")
+    client = _client(cfg_local)
+    html = client.get("/config/llm").get_data(as_text=True)
+    assert "Configuración gestionada por .env" in html
+    assert "******** (clave guardada en .env)" in html
+    assert "readonly" in html
+    assert "disabled" in html
+    assert "Desconectar / Cambiar API" not in html
+
+
+def test_config_llm_save_se_bloquea_si_la_clave_viene_de_env(cfg_local):
+    _configure_llm(cfg_local, api_key="sk-env-1234")
+    client = _client(cfg_local)
+    token = _csrf(client)
+    respuesta = client.post(
+        "/config/llm/save",
+        data={"csrf": token, "provider": "openai", "base_url": "",
+              "model": "gpt-4o-mini", "api_key": ""},
+        follow_redirects=True,
+    )
+    assert respuesta.status_code == 200
+    assert "Configuración gestionada por .env".encode() in respuesta.data
+    conn = db.connect(cfg_local.paths.db)
+    try:
+        assert db.get_meta(conn, "settings.llm.provider") is None
+    finally:
+        conn.close()
+
+
+def test_config_llm_reset_borra_panel_y_clave_de_sesion(cfg_local):
+    client = _client(cfg_local)
+    token = _csrf(client)
+    client.post(
+        "/config/llm/save",
+        data={"csrf": token, "provider": "openai-compatible",
+              "base_url": "https://api.deepseek.com/v1",
+              "model": "deepseek-chat", "api_key": "sk-deepseek-1234"},
+    )
+    respuesta = client.post("/config/llm/reset", data={"csrf": token},
+                            follow_redirects=True)
+    assert respuesta.status_code == 200
+    assert "Configuración de IA desconectada".encode() in respuesta.data
+    html = respuesta.get_data(as_text=True)
+    assert "ninguna" in html
+    assert 'value="https://api.deepseek.com/v1"' not in html
+    conn = db.connect(cfg_local.paths.db)
+    try:
+        assert db.get_meta(conn, "settings.llm.provider") is None
+    finally:
+        conn.close()
+
+
 def test_config_llm_requiere_login_si_el_panel_tiene_token(cfg_local):
     cfg_local.dashboard.auth_token = "s3cret-de-prueba"
     client = _client(cfg_local)
